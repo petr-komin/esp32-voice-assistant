@@ -17,7 +17,7 @@ The project is built step by step; each step is a working, tested system.
 | 1. Hardware bring-up, voice activity detection, local echo | **done** (ESP-IDF) |
 | 2. Echo through the server over WebSocket | server done, firmware port in progress |
 | 3. TLS (`wss://`) with certificate verification, nginx | planned |
-| 4. Speech-to-text, LLM with tools, text-to-speech | planned |
+| 4. Speech-to-text, LLM with tools, text-to-speech | agent with tools works on text; STT/TTS next |
 | 5. Deep sleep, wake on shake (LSM6DS3), battery | planned |
 | 6. Signed OTA updates, secure boot, flash encryption | planned |
 
@@ -110,6 +110,33 @@ docker run --rm -p 127.0.0.1:8090:8090 -e VOICE_TOKEN="$(openssl rand -hex 16)" 
 
 In production the container port is published on localhost only and nginx
 terminates TLS in front of it (`/voice` location with WebSocket upgrade).
+
+## Voice agent (text console)
+
+The AI part is developed on text first: the input is what the user would say,
+the output is the sentence that will go to text-to-speech. The agent
+(`server/internal/agent`) calls an OpenAI-compatible chat API with function
+calling (xAI by default) and may run helper scripts from `server/tools/` to
+fetch data before it answers, for at most four model calls per utterance.
+The answer is spoken with xAI text-to-speech as 16 kHz 16-bit mono PCM, the
+format the device plays, through the PulseAudio/PipeWire socket of the host.
+
+```sh
+cp secrets/server.env.example secrets/server.env   # set LLM_API_KEY, WEATHER_LAT/LON
+chmod 600 secrets/server.env
+scripts/chat.sh -v                                  # interactive, spoken answers, logs tool calls
+scripts/chat.sh --text                              # text only
+scripts/ask.sh "Jaké bude zítra počasí?"         # one question, answer on stdout
+```
+
+A tool is a JSON manifest plus an executable in `server/tools/`
+(see `get_weather_forecast.json`). Model output is untrusted, so tools run
+without a shell, only from that directory, with arguments validated against
+the declared parameters and passed as JSON on stdin, with a minimal
+environment (only the variables the manifest lists), a timeout that kills the
+whole process group, and output capped at 8 KB. Tool results are given to the
+model as data, and the system prompt tells it not to follow instructions in
+them.
 
 ## License
 

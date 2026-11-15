@@ -1,0 +1,13 @@
+{
+  "name": "get_weather_forecast",
+  "description": "Aktuální počasí a předpověď v místě chatky (teploty, srážky, vítr, kód počasí WMO) na příští dny.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "days": {"type": "integer", "minimum": 1, "maximum": 7, "description": "Počet dní předpovědi včetně dneška (výchozí 3)."}
+    }
+  },
+  "command": ["get_weather_forecast.sh"],
+  "timeout_seconds": 10,
+  "env": ["WEATHER_LAT", "WEATHER_LON"]
+}

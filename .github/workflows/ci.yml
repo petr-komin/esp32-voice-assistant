@@ -66,6 +66,8 @@ jobs:
         run: scripts/lint-firmware.sh format-check
       - name: cppcheck
         run: scripts/lint-firmware.sh cppcheck
+      - name: shellcheck
+        run: shellcheck -x scripts/*.sh server/tools/*.sh
 
   server:
     name: Server test + vulnerability scan
@@ -100,3 +102,9 @@ jobs:
           context: server
           push: false
           tags: voice-server:ci
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: server
+          file: server/Dockerfile.agent
+          push: false
+          tags: voice-agent:ci

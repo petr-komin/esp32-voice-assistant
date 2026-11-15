@@ -1,0 +1,8 @@
+{
+  "name": "get_sensors",
+  "description": "Aktuální údaje z vlastních čidel: teplota venku na dvoře (u domu), teplota uvnitř chatky, zda topení v chatce právě hřeje (chata má vlastní termostat, topeni_prave_hreje=true znamená, že ohřev je teď zapnutý), teplota v domě (čidlo na poličce), napětí baterie venkovního čidla a síla Wi-Fi signálu v chatce. U každého místa je čas měření (mereno) a stáří ve minutách (stari_min); zastarale=true znamená, že čidlo se dlouho neozvalo, a to je třeba říct. Použij, když se někdo ptá, jak je teplo venku, na dvoře, v chatě nebo doma.",
+  "parameters": {"type": "object", "properties": {}},
+  "command": ["get_sensors.sh"],
+  "timeout_seconds": 10,
+  "env": ["SENSORS_URL"]
+}

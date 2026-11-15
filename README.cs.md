@@ -16,7 +16,7 @@ a otestovaný celek.
 | 1. Oživení hardwaru, detekce řeči, místní echo | **hotovo** (ESP-IDF) |
 | 2. Echo přes server po WebSocketu | server hotový, firmware se převádí |
 | 3. TLS (`wss://`) s ověřením certifikátu, nginx | plán |
-| 4. Přepis řeči, LLM s nástroji, syntéza řeči | plán |
+| 4. Přepis řeči, LLM s nástroji, syntéza řeči | agent s nástroji funguje na textu; STT/TTS dál |
 | 5. Deep sleep, probuzení zatřesením (LSM6DS3), baterie | plán |
 | 6. Podepsané OTA aktualizace, secure boot, šifrování flash | plán |
 
@@ -72,6 +72,29 @@ docker run --rm -p 127.0.0.1:8090:8090 -e VOICE_TOKEN="$(openssl rand -hex 16)" 
 
 `VOICE_TOKEN` je povinný (aspoň 16 znaků). `RECORD_DIR` je nepovinný: každá
 nahrávka se do něj uloží jako WAV.
+
+## Hlasový agent (textová konzole)
+
+AI část se ladí nejdřív na textu: vstupem je to, co by člověk řekl, výstupem
+věta, která půjde do syntézy řeči. Agent (`server/internal/agent`) volá
+OpenAI-kompatibilní API s function callingem (výchozí xAI) a před odpovědí si
+může skripty ze `server/tools/` zjistit data, nejvýš na čtyři volání modelu.
+Odpověď se namluví přes xAI TTS jako PCM 16 kHz / 16 bit / mono, tedy ve
+formátu, který přehrává krabička, a pustí se přes PulseAudio/PipeWire počítače.
+
+```sh
+cp secrets/server.env.example secrets/server.env   # LLM_API_KEY, WEATHER_LAT/LON
+chmod 600 secrets/server.env
+scripts/chat.sh -v                                  # interaktivně, odpovědi nahlas, vypisuje volání nástrojů
+scripts/chat.sh --text                              # jen text
+scripts/ask.sh "Jaké bude zítra počasí?"         # jedna otázka, odpověď na stdout
+```
+
+Nástroj je JSON manifest a spustitelný soubor v `server/tools/` (viz
+`get_weather_forecast.json`). Výstup modelu je nedůvěryhodný, takže nástroje
+běží bez shellu, jen z tohoto adresáře, s argumenty ověřenými podle deklarace
+a předanými jako JSON na stdin, s minimálním prostředím, časovým limitem, který
+zabije celou skupinu procesů, a výstupem omezeným na 8 KB.
 
 ## Licence
 

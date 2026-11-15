@@ -1,0 +1,16 @@
+# Text console for the voice agent, with the runtime the tool scripts need
+# (sh, curl, jq, CA certificates) and pacat for playing answers through the
+# host's PulseAudio/PipeWire socket. Tools are mounted at /tools.
+FROM golang:1.27.4-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /voice-chat ./cmd/voice-chat
+
+FROM alpine:3.22
+RUN apk add --no-cache ca-certificates curl jq tzdata pulseaudio-utils
+COPY --from=build /voice-chat /usr/local/bin/voice-chat
+USER 65534:65534
+ENV TOOLS_DIR=/tools
+ENTRYPOINT ["/usr/local/bin/voice-chat"]
