@@ -12,6 +12,10 @@
 //	  "env": ["WEATHER_LAT", "WEATHER_LON"]
 //	}
 //
+// "requires_env" lists variables that must be set and non-empty; until they
+// are, the tool is not offered to the model at all (e.g. an API not yet
+// configured). They are passed to the tool like "env".
+//
 // Model output is untrusted, so a tool runs under these rules:
 //   - only executables declared in a manifest, inside the tools directory, no shell;
 //   - arguments are validated against the declared parameters and passed as JSON
@@ -59,6 +63,7 @@ type Manifest struct {
 	Command        []string        `json:"command"`
 	TimeoutSeconds int             `json:"timeout_seconds"`
 	Env            []string        `json:"env"`
+	RequiresEnv    []string        `json:"requires_env"`
 }
 
 type tool struct {
@@ -70,9 +75,10 @@ type tool struct {
 
 // Registry holds the tools loaded from a directory.
 type Registry struct {
-	dir   string
-	tools map[string]*tool
-	env   func(string) (string, bool)
+	dir     string
+	tools   map[string]*tool
+	env     func(string) (string, bool)
+	skipped []string
 }
 
 // Load reads every *.json manifest in dir.
@@ -95,6 +101,10 @@ func Load(dir string) (*Registry, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", filepath.Base(f), err)
 		}
+		if missing := r.missingEnv(t.manifest.RequiresEnv); missing != "" {
+			r.skipped = append(r.skipped, t.manifest.Name+" (needs "+missing+")")
+			continue
+		}
 		if _, dup := r.tools[t.manifest.Name]; dup {
 			return nil, fmt.Errorf("%s: duplicate tool %q", filepath.Base(f), t.manifest.Name)
 		}
@@ -102,6 +112,18 @@ func Load(dir string) (*Registry, error) {
 	}
 	return r, nil
 }
+
+func (r *Registry) missingEnv(names []string) string {
+	for _, n := range names {
+		if v, ok := r.env(n); !ok || v == "" {
+			return n
+		}
+	}
+	return ""
+}
+
+// Skipped lists tools left out because their required environment is not set.
+func (r *Registry) Skipped() []string { return r.skipped }
 
 func loadTool(dir, file string) (*tool, error) {
 	data, err := os.ReadFile(file)
@@ -130,6 +152,7 @@ func loadTool(dir, file string) (*tool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parameters: %w", err)
 	}
+	m.Env = append(m.Env, m.RequiresEnv...)
 	for _, e := range m.Env {
 		if !envRe.MatchString(e) {
 			return nil, fmt.Errorf("invalid env name %q", e)

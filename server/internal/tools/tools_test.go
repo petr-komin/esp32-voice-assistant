@@ -137,3 +137,26 @@ func TestBundledToolsLoad(t *testing.T) {
 		t.Fatal("no bundled tools")
 	}
 }
+
+func TestToolWithMissingRequiredEnvIsHidden(t *testing.T) {
+	dir := newDir(t, map[string]string{
+		"x.json": `{"name":"x","description":"d","command":["x.sh"],"requires_env":["X_KEY"]}`,
+		"x.sh":   "#!/bin/sh\necho \"key=$X_KEY\"\n",
+	})
+	t.Setenv("X_KEY", "")
+	r, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Names()) != 0 || len(r.Skipped()) != 1 {
+		t.Fatalf("names %v, skipped %v", r.Names(), r.Skipped())
+	}
+	t.Setenv("X_KEY", "secret")
+	if r, err = Load(dir); err != nil {
+		t.Fatal(err)
+	}
+	out, err := r.Run(context.Background(), "x", "{}")
+	if err != nil || strings.TrimSpace(out) != "key=secret" {
+		t.Fatalf("%q %v", out, err)
+	}
+}

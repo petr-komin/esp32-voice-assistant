@@ -1,0 +1,14 @@
+{
+  "name": "reset_heating",
+  "description": "Zruší všechny úpravy termostatu v chatce pro dnešek nebo zítřek; celý den se vrátí na výchozí rozvrh. Použij jen, když o to někdo výslovně požádá (zrušit změny, vrátit na normál).",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "day": {"type": "string", "enum": ["today", "tomorrow"]}
+    },
+    "required": ["day"]
+  },
+  "command": ["reset_heating.sh"],
+  "timeout_seconds": 10,
+  "requires_env": ["HEATING_URL", "HEATING_API_KEY"]
+}

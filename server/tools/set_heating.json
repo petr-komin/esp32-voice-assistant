@@ -1,0 +1,49 @@
+{
+  "name": "set_heating",
+  "description": "Nastaví žádanou teplotu termostatu v chatce na souvislý úsek hodin dneška nebo zítřka (jiné dny nejdou). Úsek je od from_hour:00 do to_hour:00, to_hour se už nepočítá (od 16 do 22 = from_hour 16, to_hour 22; do půlnoci = to_hour 24). Teplota 0 znamená netopit; říkej pak „netopí se“, ne „nula stupňů“. Do temperature pošli přesně tu teplotu, kterou uživatel řekl, nikdy ji neupravuj; nástroj sám odmítne hodnoty, které nejdou, a pak to uživateli řekni. Ostatní hodiny se nemění. Volej jen tehdy, když uživatel výslovně řekl číslo teploty (nebo že se nemá topit) a časový úsek (např. „teď do půlnoci“, „zítra od šesti do osmi“). Na vágní pokyn bez čísla (přitop, pořádně rozpal, ať je tam teplo) ani na pokyn bez času nic nenastavuj a zeptej se na přesnou teplotu nebo čas. Nastavení proběhne jen zavoláním tohoto nástroje. Potvrď podle vráceného plánu, co se opravdu nastavilo; když nástroj vrátí chybu, řekni, že se nastavení nepovedlo.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "day": {
+        "type": "string",
+        "enum": [
+          "today",
+          "tomorrow"
+        ],
+        "description": "today = dnes, tomorrow = zítra"
+      },
+      "from_hour": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 23,
+        "description": "první hodina (0–23)"
+      },
+      "to_hour": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 24,
+        "description": "konec úseku, tato hodina se už nenastaví (1–24)"
+      },
+      "temperature": {
+        "type": "number",
+        "minimum": -50,
+        "maximum": 100,
+        "description": "žádaná teplota ve °C přesně podle uživatele, 0 = netopit"
+      }
+    },
+    "required": [
+      "day",
+      "from_hour",
+      "to_hour",
+      "temperature"
+    ]
+  },
+  "command": [
+    "set_heating.sh"
+  ],
+  "timeout_seconds": 10,
+  "requires_env": [
+    "HEATING_URL",
+    "HEATING_API_KEY"
+  ]
+}

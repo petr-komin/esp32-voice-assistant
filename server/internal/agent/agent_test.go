@@ -28,7 +28,9 @@ func (s *scripted) Chat(_ context.Context, msgs []llm.Message, _ []llm.Tool) (ll
 
 type fakeTools struct{ calls []string }
 
-func (f *fakeTools) Definitions() []llm.Tool { return []llm.Tool{{Type: "function"}} }
+func (f *fakeTools) Definitions() []llm.Tool {
+	return []llm.Tool{{Type: "function", Function: llm.ToolFunction{Name: "get_temp"}}}
+}
 func (f *fakeTools) Run(_ context.Context, name, args string) (string, error) {
 	f.calls = append(f.calls, name+args)
 	if name == "broken" {
@@ -68,6 +70,9 @@ func TestAskRunsToolsAndAnswers(t *testing.T) {
 	last := c.seen[1]
 	if m := last[len(last)-1]; m.Role != "tool" || m.ToolCallID != "1" || m.Content != `{"temp":19}` {
 		t.Fatalf("tool result not passed back: %+v", m)
+	}
+	if !strings.Contains(c.seen[0][0].Content, "Nástroje, které teď máš: get_temp.") {
+		t.Fatalf("system prompt lacks tool list: %q", c.seen[0][0].Content)
 	}
 	if !strings.Contains(c.seen[0][0].Content, "neděle, 15. 11. 2026 18:30") {
 		t.Fatalf("system prompt lacks date: %q", c.seen[0][0].Content)

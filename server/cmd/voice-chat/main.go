@@ -108,6 +108,9 @@ func run() error {
 
 	fmt.Fprintf(os.Stderr, "model %s, tools: %s\n/reset forgets the conversation, /quit exits\n",
 		model, strings.Join(reg.Names(), ", "))
+	if sk := reg.Skipped(); len(sk) > 0 {
+		fmt.Fprintf(os.Stderr, "not configured: %s\n", strings.Join(sk, ", "))
+	}
 	in := bufio.NewScanner(os.Stdin)
 	for {
 		fmt.Fprint(os.Stderr, "> ")

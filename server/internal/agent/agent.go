@@ -77,7 +77,7 @@ func (a *Agent) Ask(ctx context.Context, conv *Conversation, text string) (strin
 
 	turn := []llm.Message{{Role: "user", Content: text}}
 	for step := 0; step < maxSteps; step++ {
-		msgs := append([]llm.Message{a.system()}, conv.history...)
+		msgs := append([]llm.Message{a.system(defs)}, conv.history...)
 		msgs = append(msgs, turn...)
 		// The last step gets no tools, so the model has to answer.
 		stepDefs := defs
@@ -122,7 +122,7 @@ func (a *Agent) now() time.Time {
 	return time.Now()
 }
 
-func (a *Agent) system() llm.Message {
+func (a *Agent) system(tools []llm.Tool) llm.Message {
 	prompt := a.SystemPrompt
 	if prompt == "" {
 		prompt = DefaultSystemPrompt
@@ -133,6 +133,17 @@ func (a *Agent) system() llm.Message {
 	}
 	t := a.now().In(loc)
 	prompt += fmt.Sprintf("\nAktuální datum a čas: %s, %s.\n", czechWeekday[t.Weekday()], t.Format("2. 1. 2006 15:04"))
+	// The model cannot tell a missing tool from one it has not thought of; name
+	// what is available so that it says "that is not possible yet" instead of
+	// promising an action it cannot take.
+	names := make([]string, 0, len(tools))
+	for _, tl := range tools {
+		names = append(names, tl.Function.Name)
+	}
+	if len(names) == 0 {
+		names = append(names, "žádné")
+	}
+	prompt += "Nástroje, které teď máš: " + strings.Join(names, ", ") + ". Co jimi udělat nejde, neslibuj.\n"
 	return llm.Message{Role: "system", Content: prompt}
 }
 
