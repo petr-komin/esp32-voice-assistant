@@ -38,10 +38,10 @@ device="$(envfile_get "$file" DEVICE_ID)"
 token="$(envfile_get "$file" DEVICE_TOKEN)"
 
 fail() { echo "error: $*" >&2; exit 1; }
-[ -n "$ssid" ] && [ "${#ssid}" -le 32 ] || fail "WIFI_SSID must be 1-32 characters"
+if [ -z "$ssid" ] || [ "${#ssid}" -gt 32 ]; then fail "WIFI_SSID must be 1-32 characters"; fi
 [ "${#password}" -eq 0 ] || { [ "${#password}" -ge 8 ] && [ "${#password}" -le 64 ]; } \
     || fail "WIFI_PASSWORD must be empty or 8-64 characters"
-[[ "$uri" =~ ^wss?://[^/]+/ ]] && [ "${#uri}" -lt 128 ] || fail "SERVER_URI must be ws(s)://host[:port]/path"
+if ! [[ "$uri" =~ ^wss?://[^/]+/ ]] || [ "${#uri}" -ge 128 ]; then fail "SERVER_URI must be ws(s)://host[:port]/path"; fi
 [[ "$device" =~ ^[A-Za-z0-9_-]{1,32}$ ]] || fail "DEVICE_ID: 1-32 of [A-Za-z0-9_-]"
 
 if [ -z "$token" ]; then
