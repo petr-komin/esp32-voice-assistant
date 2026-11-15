@@ -1,17 +1,24 @@
 /*
  * Voice terminal firmware: entry point.
  *
- * Brings up the hardware and starts the application task. app_main() returns
- * once the task is running; all work happens in tasks with explicit stacks.
+ * Brings up the hardware and starts the application selected in menuconfig.
+ * app_main() returns once the application tasks are running.
  */
 #include "audio.h"
-#include "echo.h"
 #include "esp_app_desc.h"
 #include "esp_check.h"
 #include "esp_log.h"
 #include "esp_system.h"
 #include "sdkconfig.h"
 #include "status_led.h"
+
+#if CONFIG_VT_APP_VOICE_CLIENT
+#include "device_config.h"
+#include "voice_client.h"
+#include "wifi_sta.h"
+#else
+#include "echo.h"
+#endif
 
 static const char *TAG = "main";
 
@@ -47,6 +54,22 @@ static esp_err_t init_hardware(void)
     return ESP_OK;
 }
 
+#if CONFIG_VT_APP_VOICE_CLIENT
+static device_config_t s_config; /* referenced by the voice client for its lifetime */
+
+static esp_err_t start_app(void)
+{
+    ESP_RETURN_ON_ERROR(device_config_load(&s_config), TAG, "configuration");
+    ESP_RETURN_ON_ERROR(wifi_sta_start(s_config.wifi_ssid, s_config.wifi_password), TAG, "Wi-Fi");
+    return voice_client_start(&s_config);
+}
+#else
+static esp_err_t start_app(void)
+{
+    return echo_start();
+}
+#endif
+
 void app_main(void)
 {
     const esp_app_desc_t *app = esp_app_get_description();
@@ -55,10 +78,10 @@ void app_main(void)
 
     esp_err_t err = init_hardware();
     if (err == ESP_OK) {
-        err = echo_start();
+        err = start_app();
     }
     if (err != ESP_OK) {
-        /* Leave the red LED on; the watchdog does not help with a wiring fault. */
+        /* Leave the red LED on; restarting would not fix wiring or provisioning. */
         ESP_LOGE(TAG, "start-up failed: %s", esp_err_to_name(err));
         status_led_set(STATUS_ERROR);
     }

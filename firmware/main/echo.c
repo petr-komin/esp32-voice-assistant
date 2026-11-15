@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "app_common.h"
 #include "audio.h"
 #include "dsp.h"
 #include "esp_check.h"
@@ -17,20 +18,9 @@
 
 static const char *TAG = "echo";
 
-#define BLOCK_MS         20
-#define BLOCK_SAMPLES    (AUDIO_SAMPLE_RATE_HZ * BLOCK_MS / 1000)
-#define MS_TO_BLOCKS(ms) (((ms) + BLOCK_MS - 1) / BLOCK_MS)
-
-#define CALIBRATION_BLOCKS MS_TO_BLOCKS(500)
-#define PREROLL_BLOCKS     MS_TO_BLOCKS(CONFIG_VT_VAD_PREROLL_MS)
-#define MIN_SPEECH_BLOCKS  MS_TO_BLOCKS(CONFIG_VT_VAD_MIN_SPEECH_MS)
-#define HANG_BLOCKS        MS_TO_BLOCKS(CONFIG_VT_VAD_HANG_MS)
 /* Trailing silence kept at the end of a recording. */
-#define TAIL_KEEP_BLOCKS MS_TO_BLOCKS(200)
-/* After playback the room still echoes; ignore the microphone for a moment. */
-#define ECHO_GUARD_MS          300
+#define TAIL_KEEP_BLOCKS       MS_TO_BLOCKS(200)
 #define PLAYBACK_CHUNK_SAMPLES (AUDIO_SAMPLE_RATE_HZ / 10)
-#define IO_TIMEOUT_MS          1000
 
 #define TASK_STACK_BYTES 4096
 #define TASK_PRIORITY    5
@@ -101,12 +91,7 @@ static void echo_task(void *arg)
     (void)arg;
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
 
-    /* Learn the room noise floor before listening. */
-    audio_mic_discard();
-    for (int i = 0; i < CALIBRATION_BLOCKS; i++) {
-        ESP_ERROR_CHECK(audio_mic_read(s_block, BLOCK_SAMPLES, IO_TIMEOUT_MS));
-        vad_process(&s_vad, dsp_rms(s_block, BLOCK_SAMPLES));
-    }
+    ESP_ERROR_CHECK(app_calibrate_noise(&s_vad, s_block));
     listen();
 
     for (;;) {
@@ -147,13 +132,7 @@ static void echo_task(void *arg)
 
 esp_err_t echo_start(void)
 {
-    const vad_config_t vad_cfg = {
-        .start_factor = (float)CONFIG_VT_VAD_START_FACTOR_X10 / 10.0f,
-        .stop_factor = (float)CONFIG_VT_VAD_STOP_FACTOR_X10 / 10.0f,
-        .min_level = (float)CONFIG_VT_VAD_MIN_LEVEL,
-        .start_blocks = MS_TO_BLOCKS(CONFIG_VT_VAD_START_MS),
-        .hang_blocks = HANG_BLOCKS,
-    };
+    const vad_config_t vad_cfg = app_vad_config();
     vad_init(&s_vad, &vad_cfg);
     vad_preroll_init(&s_preroll, s_preroll_storage, BLOCK_SAMPLES, PREROLL_BLOCKS);
 

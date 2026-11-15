@@ -1,0 +1,10 @@
+# 4 MB flash layout with two OTA slots.
+# nvs holds per-device provisioning (Wi-Fi, server URI, token): scripts/provision.sh
+# storage is reserved for pre-recorded offline prompts (LittleFS).
+# Name,     Type, SubType,  Offset,   Size
+nvs,        data, nvs,      0x9000,   0x4000
+otadata,    data, ota,      0xd000,   0x2000
+phy_init,   data, phy,      0xf000,   0x1000
+ota_0,      app,  ota_0,    0x10000,  0x180000
+ota_1,      app,  ota_1,    0x190000, 0x180000
+storage,    data, littlefs, 0x310000, 0xf0000

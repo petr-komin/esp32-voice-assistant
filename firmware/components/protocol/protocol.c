@@ -1,0 +1,125 @@
+#include "protocol.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#include "cJSON.h"
+
+static void copy_string(char *dst, size_t size, const cJSON *item)
+{
+    dst[0] = '\0';
+    if (cJSON_IsString(item) && item->valuestring != NULL) {
+        strncpy(dst, item->valuestring, size - 1);
+        dst[size - 1] = '\0';
+    }
+}
+
+bool proto_parse(const char *json, size_t len, proto_msg_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (json == NULL) {
+        return false;
+    }
+
+    cJSON *root = cJSON_ParseWithLength(json, len);
+    if (root == NULL) {
+        return false;
+    }
+
+    bool ok = false;
+    const cJSON *type = cJSON_GetObjectItemCaseSensitive(root, "type");
+    if (cJSON_IsObject(root) && cJSON_IsString(type) && type->valuestring != NULL) {
+        static const struct {
+            const char *name;
+            proto_msg_type_t type;
+        } TYPES[] = {
+            {"ack", PROTO_MSG_ACK},
+            {"thinking", PROTO_MSG_THINKING},
+            {"audio_start", PROTO_MSG_AUDIO_START},
+            {"done", PROTO_MSG_DONE},
+            {"error", PROTO_MSG_ERROR},
+        };
+        out->type = PROTO_MSG_UNKNOWN;
+        for (size_t i = 0; i < sizeof(TYPES) / sizeof(TYPES[0]); i++) {
+            if (strcmp(type->valuestring, TYPES[i].name) == 0) {
+                out->type = TYPES[i].type;
+                break;
+            }
+        }
+
+        copy_string(out->code, sizeof(out->code), cJSON_GetObjectItemCaseSensitive(root, "code"));
+        copy_string(out->format, sizeof(out->format),
+                    cJSON_GetObjectItemCaseSensitive(root, "format"));
+        const cJSON *rate = cJSON_GetObjectItemCaseSensitive(root, "rate");
+        if (cJSON_IsNumber(rate) && rate->valueint > 0) {
+            out->rate = rate->valueint;
+        }
+        ok = true;
+    }
+
+    cJSON_Delete(root);
+    return ok;
+}
+
+/* Serialise and free obj; copy into buf if it fits. */
+static int finish(cJSON *obj, char *buf, size_t size)
+{
+    int result = -1;
+    if (obj != NULL && buf != NULL && size > 0) {
+        char *text = cJSON_PrintUnformatted(obj);
+        if (text != NULL) {
+            const size_t len = strlen(text);
+            if (len < size) {
+                memcpy(buf, text, len + 1);
+                result = (int)len;
+            }
+            cJSON_free(text);
+        }
+    }
+    cJSON_Delete(obj);
+    return result;
+}
+
+static cJSON *new_message(const char *type)
+{
+    cJSON *obj = cJSON_CreateObject();
+    if (obj != NULL && cJSON_AddStringToObject(obj, "type", type) == NULL) {
+        cJSON_Delete(obj);
+        obj = NULL;
+    }
+    return obj;
+}
+
+int proto_build_hello(char *buf, size_t size, const char *device, const char *token, const char *fw)
+{
+    if (device == NULL || token == NULL || fw == NULL) {
+        return -1;
+    }
+    cJSON *obj = new_message("hello");
+    if (obj != NULL && (cJSON_AddStringToObject(obj, "device", device) == NULL ||
+                        cJSON_AddStringToObject(obj, "token", token) == NULL ||
+                        cJSON_AddStringToObject(obj, "fw", fw) == NULL)) {
+        cJSON_Delete(obj);
+        obj = NULL;
+    }
+    return finish(obj, buf, size);
+}
+
+int proto_build_start(char *buf, size_t size, int rate)
+{
+    if (rate <= 0) {
+        return -1;
+    }
+    cJSON *obj = new_message("start");
+    if (obj != NULL && (cJSON_AddStringToObject(obj, "format", PROTO_AUDIO_FORMAT) == NULL ||
+                        cJSON_AddNumberToObject(obj, "rate", rate) == NULL)) {
+        cJSON_Delete(obj);
+        obj = NULL;
+    }
+    return finish(obj, buf, size);
+}
+
+int proto_build_end(char *buf, size_t size)
+{
+    return finish(new_message("end"), buf, size);
+}

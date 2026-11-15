@@ -12,3 +12,16 @@ server/recordings/
 # Private notes
 hlasovy-asistent-chatka.md
 logs/
+
+# Device secrets (template: secrets/device.env.example)
+secrets/*
+!secrets/device.env.example
+!secrets/server.env.example
+
+# Local experiments (may contain API keys)
+aruzetest.sh
+*.mp3
+
+# IDE
+.idea/
+.vscode/

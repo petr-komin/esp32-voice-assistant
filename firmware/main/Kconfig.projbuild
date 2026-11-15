@@ -1,5 +1,25 @@
 menu "Voice terminal"
 
+    choice VT_APP
+        prompt "Application"
+        default VT_APP_VOICE_CLIENT
+        config VT_APP_VOICE_CLIENT
+            bool "Voice client (stream to the voice service)"
+            help
+                Needs Wi-Fi and server settings in NVS: run scripts/provision.sh.
+        config VT_APP_LOCAL_ECHO
+            bool "Local echo (no network, hardware test)"
+    endchoice
+
+    config VT_ALLOW_PLAIN_WS
+        bool "Allow unencrypted ws:// server URIs (development only)"
+        depends on VT_APP_VOICE_CLIENT
+        default y
+        help
+            With this disabled the firmware refuses any server URI that is not
+            wss://, so audio and the device token never travel in clear text.
+            Disable for production builds.
+
     menu "Pin assignment"
         config VT_SPEAKER_BCLK_GPIO
             int "Amplifier BCLK"

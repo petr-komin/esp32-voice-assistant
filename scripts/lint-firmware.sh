@@ -26,6 +26,8 @@ cppcheck)
         --suppress=missingInclude --suppress=unmatchedSuppression \
         -I components/dsp/include -I components/vad/include \
         -I components/audio/include -I components/status_led/include \
+        -I components/protocol/include -I components/device_config/include \
+        -I components/wifi_sta/include \
         main components test/host
     ;;
 *)

@@ -40,3 +40,17 @@ host_test(test_dsp
 host_test(test_vad
     SOURCES test_vad.c ${COMPONENTS}/vad/vad.c
     INCLUDES ${COMPONENTS}/vad/include)
+
+# cJSON is fetched by the ESP-IDF component manager during `idf.py build`.
+set(CJSON_DIR ${CMAKE_CURRENT_LIST_DIR}/../../managed_components/espressif__cjson/cJSON)
+if(NOT EXISTS ${CJSON_DIR}/cJSON.c)
+    message(FATAL_ERROR "cJSON not found; run `idf.py build` (or scripts/idf.sh build) first")
+endif()
+add_library(cjson STATIC ${CJSON_DIR}/cJSON.c)
+target_include_directories(cjson PUBLIC ${CJSON_DIR})
+target_compile_options(cjson PRIVATE ${SANITIZERS})
+
+host_test(test_protocol
+    SOURCES test_protocol.c ${COMPONENTS}/protocol/protocol.c
+    INCLUDES ${COMPONENTS}/protocol/include)
+target_link_libraries(test_protocol PRIVATE cjson)
