@@ -148,7 +148,6 @@ static void set_state(state_t st)
     }
     s_state = st;
     s_state_since = xTaskGetTickCount();
-    power_activity();
     show_state();
 }
 
@@ -360,6 +359,14 @@ static void handle_message(const proto_msg_t *msg)
         break;
     case PROTO_MSG_DONE:
         s_reply_complete = true;
+        if (strcmp(msg->action, "sleep") == 0) {
+            ESP_LOGI(TAG, "told to sleep");
+            s_goodbye = true; /* go_idle() puts the device to sleep after the answer */
+        } else if (strcmp(msg->action, "not_understood") != 0) {
+            /* Only an understood exchange postpones sleep: in a noisy room the
+             * "I did not understand" replies would otherwise keep it awake. */
+            power_activity();
+        }
         if (s_state == ST_WAITING) { /* a reply without audio */
             go_idle();
         }
@@ -373,6 +380,7 @@ static void handle_message(const proto_msg_t *msg)
         break;
     case PROTO_MSG_READY:
         s_awaiting_ready = false;
+        power_activity();
         if (s_state == ST_OFFLINE) { /* not when a battery warning is still playing */
             go_idle();
             ESP_LOGI(TAG, "listening (noise %.0f, threshold %.0f)", (double)s_vad.noise,

@@ -102,6 +102,19 @@ static void test_hello_carries_battery_voltage(void)
     TEST_ASSERT_EQUAL_STRING("{\"type\":\"start\",\"format\":\"pcm16\",\"rate\":16000}", buf);
 }
 
+static void test_parses_done_action(void)
+{
+    proto_msg_t msg;
+    const char *text = "{\"type\":\"done\",\"action\":{\"name\":\"sleep\",\"bytes\":3200}}";
+    TEST_ASSERT_TRUE(proto_parse(text, strlen(text), &msg));
+    TEST_ASSERT_EQUAL(PROTO_MSG_DONE, msg.type);
+    TEST_ASSERT_EQUAL_STRING("sleep", msg.action);
+
+    const char *bare = "{\"type\":\"done\",\"action\":\"sleep\"}"; /* not an object */
+    TEST_ASSERT_TRUE(proto_parse(bare, strlen(bare), &msg));
+    TEST_ASSERT_EQUAL_STRING("", msg.action);
+}
+
 static void test_parses_ready(void)
 {
     proto_msg_t msg;
@@ -149,6 +162,7 @@ int main(void)
     RUN_TEST(test_builds_hello_with_escaping);
     RUN_TEST(test_hello_carries_battery_voltage);
     RUN_TEST(test_parses_ready);
+    RUN_TEST(test_parses_done_action);
     RUN_TEST(test_builds_start_and_end);
     RUN_TEST(test_builder_reports_small_buffer);
     RUN_TEST(test_builder_rejects_invalid_arguments);

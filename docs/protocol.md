@@ -35,7 +35,7 @@ device                                   server
 | server → device | `ack` | – |
 | server → device | `thinking` | – |
 | server → device | `audio_start` | `format`, `rate` |
-| server → device | `done` | `action`: what the server did (e.g. heating schedule set) |
+| server → device | `done` | `action`: `{name, bytes}`; `name` is `answer`, `not_understood` (noise; does not postpone sleep), `sleep` (spoken command: the device sleeps after playing the reply), `goodbye`, `battery_warning` or `echo` |
 | server → device | `error` | `code`: `auth`, `format`, `protocol`, `too_long`, `stt_failed`, `llm_failed`, `tts_failed` |
 
 After an `error` the server closes the connection (WebSocket status 1008).

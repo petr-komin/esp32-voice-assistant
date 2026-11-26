@@ -83,13 +83,17 @@ func (a *assistant) reply(ctx context.Context, id string, audio []byte, bat batt
 		dev := a.device(id)
 		dev.mu.Lock()
 		dev.conv.SetStatus(bat.status())
+		sleep := false
 		var err error
-		answer, err = a.agent.Ask(ctx, &dev.conv, text)
+		answer, err = a.agent.Ask(withSleepRequest(ctx, &sleep), &dev.conv, text)
 		dev.mu.Unlock()
 		if err != nil {
 			return nil, "", &protocolError{"llm_failed", err.Error()}
 		}
 		action = "answer"
+		if sleep {
+			action = "sleep" // the device sleeps once it has played the answer
+		}
 		log.Info("answer", "text", answer, "ms", time.Since(start).Milliseconds())
 	}
 

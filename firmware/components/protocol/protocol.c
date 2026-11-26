@@ -51,6 +51,11 @@ bool proto_parse(const char *json, size_t len, proto_msg_t *out)
         copy_string(out->code, sizeof(out->code), cJSON_GetObjectItemCaseSensitive(root, "code"));
         copy_string(out->format, sizeof(out->format),
                     cJSON_GetObjectItemCaseSensitive(root, "format"));
+        const cJSON *action = cJSON_GetObjectItemCaseSensitive(root, "action");
+        if (cJSON_IsObject(action)) {
+            copy_string(out->action, sizeof(out->action),
+                        cJSON_GetObjectItemCaseSensitive(action, "name"));
+        }
         const cJSON *rate = cJSON_GetObjectItemCaseSensitive(root, "rate");
         if (cJSON_IsNumber(rate) && rate->valueint > 0) {
             out->rate = rate->valueint;

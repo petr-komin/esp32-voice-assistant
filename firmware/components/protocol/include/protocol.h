@@ -36,6 +36,7 @@ typedef struct {
     char code[24];  /**< error code (PROTO_MSG_ERROR), empty otherwise */
     char format[8]; /**< audio format (PROTO_MSG_AUDIO_START) */
     int rate;       /**< sample rate (PROTO_MSG_AUDIO_START), 0 if absent */
+    char action[24]; /**< action.name of PROTO_MSG_DONE ("answer", "sleep", ...) */
 } proto_msg_t;
 
 /**

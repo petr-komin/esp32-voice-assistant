@@ -402,13 +402,13 @@ func newAssistant(log *slog.Logger) (*assistant, error) {
 	}
 	base := envOr("LLM_BASE_URL", "https://api.x.ai/v1")
 	lang := envOr("TTS_LANGUAGE", "cs")
-	log.Info("assistant", "model", model, "tools", strings.Join(reg.Names(), ","),
+	log.Info("assistant", "model", model, "tools", strings.Join(append(reg.Names(), sleepTool), ","),
 		"not_configured", strings.Join(reg.Skipped(), ","))
 	return &assistant{
 		stt: newSTT(key),
 		agent: &agent.Agent{
 			LLM:      &llm.OpenAI{BaseURL: base, APIKey: key, Model: model, MaxTokens: 400},
-			Tools:    reg,
+			Tools:    deviceTools{scripts: reg},
 			Location: loc,
 			Log:      log,
 		},
