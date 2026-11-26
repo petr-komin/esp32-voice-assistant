@@ -86,10 +86,9 @@ static void test_hello_carries_battery_voltage(void)
     char buf[128];
     const proto_battery_t battery = {.mv = 3280, .pct = 63};
     TEST_ASSERT_GREATER_THAN(0, proto_build_hello(buf, sizeof(buf), "box", "t", "1", &battery));
-    TEST_ASSERT_EQUAL_STRING(
-        "{\"type\":\"hello\",\"device\":\"box\",\"token\":\"t\",\"fw\":\"1\","
-        "\"battery_mv\":3280,\"battery_pct\":63}",
-        buf);
+    TEST_ASSERT_EQUAL_STRING("{\"type\":\"hello\",\"device\":\"box\",\"token\":\"t\",\"fw\":\"1\","
+                             "\"battery_mv\":3280,\"battery_pct\":63}",
+                             buf);
 
     TEST_ASSERT_GREATER_THAN(0, proto_build_start(buf, sizeof(buf), 16000, &battery));
     TEST_ASSERT_EQUAL_STRING("{\"type\":\"start\",\"format\":\"pcm16\",\"rate\":16000,"

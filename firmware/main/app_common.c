@@ -4,9 +4,9 @@
 #include "dsp.h"
 #include "esp_log.h"
 #include "esp_task_wdt.h"
-#include "status_led.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "status_led.h"
 
 #define SETTLE_MS          300
 #define CALIBRATION_BLOCKS MS_TO_BLOCKS(500)
@@ -43,16 +43,20 @@ bool app_battery_empty(int *mv, int *pct)
 }
 
 /* tts-clip output: 16 kHz 16-bit mono PCM, see server/cmd/tts-clip. */
-extern const uint8_t battery_empty_pcm_start[] asm("_binary_battery_empty_pcm_start");
-extern const uint8_t battery_empty_pcm_end[] asm("_binary_battery_empty_pcm_end");
+/* Symbols the linker generates for EMBED_FILES. */
+extern const uint8_t _binary_battery_empty_pcm_start[];
+extern const uint8_t _binary_battery_empty_pcm_end[];
 
 #define CLIP_CHUNK_SAMPLES (AUDIO_SAMPLE_RATE_HZ / 10)
 
 void app_play_battery_empty(void)
 {
     status_led_set(STATUS_ERROR);
-    const int16_t *pcm = (const int16_t *)battery_empty_pcm_start;
-    size_t samples = (size_t)(battery_empty_pcm_end - battery_empty_pcm_start) / sizeof(int16_t);
+    const int16_t *pcm = (const int16_t *)_binary_battery_empty_pcm_start;
+    /* Start and end are separate linker symbols, so compare addresses, not pointers. */
+    const uintptr_t bytes =
+        (uintptr_t)_binary_battery_empty_pcm_end - (uintptr_t)_binary_battery_empty_pcm_start;
+    size_t samples = bytes / sizeof(int16_t);
     /* main has no watchdog subscription; the voice task does. */
     const bool watched = esp_task_wdt_status(NULL) == ESP_OK;
     while (samples > 0) {

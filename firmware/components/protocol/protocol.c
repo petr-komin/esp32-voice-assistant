@@ -113,10 +113,10 @@ int proto_build_hello(char *buf, size_t size, const char *device, const char *to
         return -1;
     }
     cJSON *obj = new_message("hello");
-    if (obj != NULL && (cJSON_AddStringToObject(obj, "device", device) == NULL ||
-                        cJSON_AddStringToObject(obj, "token", token) == NULL ||
-                        cJSON_AddStringToObject(obj, "fw", fw) == NULL ||
-                        !add_battery(obj, battery))) {
+    if (obj != NULL &&
+        (cJSON_AddStringToObject(obj, "device", device) == NULL ||
+         cJSON_AddStringToObject(obj, "token", token) == NULL ||
+         cJSON_AddStringToObject(obj, "fw", fw) == NULL || !add_battery(obj, battery))) {
         cJSON_Delete(obj);
         obj = NULL;
     }
@@ -129,9 +129,9 @@ int proto_build_start(char *buf, size_t size, int rate, const proto_battery_t *b
         return -1;
     }
     cJSON *obj = new_message("start");
-    if (obj != NULL && (cJSON_AddStringToObject(obj, "format", PROTO_AUDIO_FORMAT) == NULL ||
-                        cJSON_AddNumberToObject(obj, "rate", rate) == NULL ||
-                        !add_battery(obj, battery))) {
+    if (obj != NULL &&
+        (cJSON_AddStringToObject(obj, "format", PROTO_AUDIO_FORMAT) == NULL ||
+         cJSON_AddNumberToObject(obj, "rate", rate) == NULL || !add_battery(obj, battery))) {
         cJSON_Delete(obj);
         obj = NULL;
     }

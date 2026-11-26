@@ -65,9 +65,9 @@ esp_err_t power_init(int wake_gpio)
     power_activity();
     ESP_LOGI(TAG, "wake switch on GPIO %d; started by %s (shake wake-ups since power-on: %lu)",
              wake_gpio,
-             s_cause == POWER_WAKE_SHAKE    ? "shaking"
+             s_cause == POWER_WAKE_SHAKE   ? "shaking"
              : s_cause == POWER_WAKE_OTHER ? "other wake-up"
-                                            : "power-on/reset",
+                                           : "power-on/reset",
              (unsigned long)s_wake_count);
     return ESP_OK;
 }

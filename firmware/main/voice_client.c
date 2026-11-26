@@ -96,9 +96,9 @@ static TickType_t s_error_until;
 static bool s_error_shown;
 static bool s_ack;
 static bool s_reply_complete;
-static bool s_goodbye; /* asked the server for a goodbye; sleep after it */
-static bool s_talked;  /* someone spoke since wake-up; only then say goodbye */
-static bool s_battery_empty; /* say so before sleeping */
+static bool s_goodbye;        /* asked the server for a goodbye; sleep after it */
+static bool s_talked;         /* someone spoke since wake-up; only then say goodbye */
+static bool s_battery_empty;  /* say so before sleeping */
 static bool s_awaiting_ready; /* hello sent; listen once the server says ready */
 static TickType_t s_hello_at;
 static size_t s_bytes_sent;
@@ -289,7 +289,8 @@ static void start_utterance(void)
 {
     char buf[CONTROL_MSG_MAX];
     const proto_battery_t battery = read_battery();
-    if (!send_text(buf, proto_build_start(buf, sizeof(buf), AUDIO_SAMPLE_RATE_HZ, &battery))) {
+    const int len = proto_build_start(buf, sizeof(buf), AUDIO_SAMPLE_RATE_HZ, &battery);
+    if (!send_text(buf, len)) {
         return;
     }
     s_ack = false;
@@ -309,7 +310,8 @@ static void start_utterance(void)
 static void start_goodbye(void)
 {
     char buf[CONTROL_MSG_MAX];
-    if (!send_text(buf, proto_build_sleep(buf, sizeof(buf)))) {
+    const int len = proto_build_sleep(buf, sizeof(buf));
+    if (!send_text(buf, len)) {
         enter_sleep();
     }
     s_goodbye = true;
@@ -325,7 +327,8 @@ static void end_utterance(void)
         return;
     }
     char buf[CONTROL_MSG_MAX];
-    if (send_text(buf, proto_build_end(buf, sizeof(buf)))) {
+    const int len = proto_build_end(buf, sizeof(buf));
+    if (send_text(buf, len)) {
         ESP_LOGI(TAG, "sent %u ms of audio",
                  (unsigned)(s_bytes_sent / 2 * 1000 / AUDIO_SAMPLE_RATE_HZ));
         set_state(ST_WAITING);
@@ -526,7 +529,7 @@ static void app_task(void *arg)
     s_state_since = xTaskGetTickCount();
     show_state();
     while (!wifi_sta_wait_connected(WIFI_WAIT_MS)) {
-        show_state(); /* turns red once Wi-Fi has been missing for a while */
+        show_state();                       /* turns red once Wi-Fi has been missing for a while */
         if (sleep_due() != SLEEP_NOT_YET) { /* no network: no goodbye */
             enter_sleep();
         }
