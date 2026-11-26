@@ -15,10 +15,10 @@ The project is built step by step; each step is a working, tested system.
 | Step | Status |
 |---|---|
 | 1. Hardware bring-up, voice activity detection, local echo | **done** (ESP-IDF) |
-| 2. Echo through the server over WebSocket | server done, firmware port in progress |
+| 2. Echo through the server over WebSocket | **done** |
 | 3. TLS (`wss://`) with certificate verification, nginx | planned |
-| 4. Speech-to-text, LLM with tools, text-to-speech | agent with tools works on text; STT/TTS next |
-| 5. Deep sleep, wake on shake (LSM6DS3), battery | planned |
+| 4. Speech-to-text, LLM with tools, text-to-speech | **works** on the device over the LAN |
+| 5. Deep sleep, wake on shake, battery | **in progress** (sleep and wake-up done) |
 | 6. Signed OTA updates, secure boot, flash encryption | planned |
 
 ## Architecture
@@ -69,10 +69,36 @@ The project is built step by step; each step is a working, tested system.
 | GPIO 21 | | | green – listening (on), recording (blinking) |
 | GPIO 18 | | | yellow – busy (on), playing (blinking) |
 | GPIO 2 | | | red – error (on), offline (blinking) |
+| GPIO 13 | SD (shutdown) | | |
+| GPIO 34 | | | battery divider (see below) |
 | 3V3 | VIN | VDD | |
 | GND | GND | GND, L/R | cathodes |
 
 All pins can be changed in `idf.py menuconfig` → *Voice terminal* → *Pin assignment*.
+
+**Deep sleep and wake-up.** A vibration switch (normally open, e.g.
+SW-18010P) goes between GPIO 4 and GND; the internal pull-up is used, and an
+optional 100 nF capacitor across the switch stretches its short pulses and
+filters bounce. After `VT_SLEEP_AFTER_S` (default 60 s) without speech, a reply
+or shaking, the device closes the connection, switches Wi-Fi off, shuts the
+amplifier down and enters deep sleep; shaking it boots it again. GPIO 13 drives
+the amplifier's SD pin: low (shutdown) whenever nothing is playing and held
+low during deep sleep. Driven high it selects the left channel, which carries
+the same mono audio.
+
+**Battery voltage.** GPIO 34 (ADC1; ADC2 is blocked by Wi-Fi) measures the
+cell through a 1 MΩ + 1 MΩ divider with 100 nF from the pin to GND. The divider
+draws about 2 µA, and the capacitor supplies the ADC's sampling current. The
+voltage is logged, sent to the server in `hello` and checked at start-up and
+every minute; below `VT_BATTERY_CUTOFF_MV` (2.9 V for LiFePO4, 3.3 V for
+LiPo) the device does not start Wi-Fi: it says "my battery is empty" from a
+clip built into the firmware (`firmware/main/clips/`, made with
+`server/cmd/tts-clip`) and goes back to deep sleep. Above that, the server
+answers questions about the battery and reminds you to charge it (see
+[docs/protocol.md](docs/protocol.md#battery)). Under 1.5 V the pin reads
+"no battery" (USB power) and the check is skipped. To calibrate, measure the
+cell with a voltmeter and scale `VT_BATTERY_DIVIDER_X100` by measured /
+reported voltage.
 
 ## Building the firmware
 
@@ -107,6 +133,26 @@ docker run --rm -p 127.0.0.1:8090:8090 -e VOICE_TOKEN="$(openssl rand -hex 16)" 
 | `VOICE_TOKEN` | shared device token, at least 16 characters (required) |
 | `LISTEN_ADDR` | default `:8090` |
 | `RECORD_DIR` | optional; every utterance is saved there as WAV for debugging |
+| `LLM_API_KEY`, `LLM_MODEL`, ... | the agent (see `secrets/server.env.example`); without a key the server echoes |
+| `ECHO` | `1`: echo even with a key, and log a transcript of each recording |
+| `LOG_FORMAT` | `text` for a readable console log (default JSON) |
+
+With an API key, each recording goes through speech-to-text (xAI, Czech),
+the agent with its tools, and text-to-speech; the reply is streamed back as
+PCM frames. Errors in each stage reach the device as `stt_failed`,
+`llm_failed` or `tts_failed`. A recording that is only noise gets a short
+"I did not understand" without a model call. Each device keeps its own
+conversation (20 messages, forgotten after 5 minutes of silence).
+
+For development against a real board on the LAN:
+
+```sh
+scripts/dev-server.sh           # full assistant, readable log
+scripts/dev-server.sh --echo    # echo the recording back and log its transcript
+```
+
+Without hardware, `server/cmd/voice-send` plays the device's part: it sends
+a WAV to the server and saves the spoken reply.
 
 In production the container port is published on localhost only and nginx
 terminates TLS in front of it (`/voice` location with WebSocket upgrade).

@@ -22,7 +22,14 @@ typedef enum {
     PROTO_MSG_AUDIO_START,
     PROTO_MSG_DONE,
     PROTO_MSG_ERROR,
+    PROTO_MSG_READY,
 } proto_msg_type_t;
+
+/** Battery state sent in hello and start; mv < 0 means no battery (USB power). */
+typedef struct {
+    int mv;
+    int pct; /**< estimated charge, 0..100 */
+} proto_battery_t;
 
 typedef struct {
     proto_msg_type_t type;
@@ -44,10 +51,13 @@ bool proto_parse(const char *json, size_t len, proto_msg_t *out);
  * or -1 if it does not fit or an argument is invalid. String values are
  * escaped, so any device id or token is safe to pass.
  */
+/* A NULL battery, or one with mv < 0, leaves the battery fields out. */
 int proto_build_hello(char *buf, size_t size, const char *device, const char *token,
-                      const char *fw);
-int proto_build_start(char *buf, size_t size, int rate);
+                      const char *fw, const proto_battery_t *battery);
+int proto_build_start(char *buf, size_t size, int rate, const proto_battery_t *battery);
 int proto_build_end(char *buf, size_t size);
+/* The device is about to sleep; the server answers with a spoken goodbye. */
+int proto_build_sleep(char *buf, size_t size);
 
 #ifdef __cplusplus
 }

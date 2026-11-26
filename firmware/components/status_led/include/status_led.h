@@ -6,7 +6,8 @@
  *   STATUS_RECORDING  green blinking   capturing speech
  *   STATUS_BUSY       yellow on        processing / waiting for the server
  *   STATUS_PLAYING    yellow blinking  playing a reply
- *   STATUS_OFFLINE    red blinking     no network or server
+ *   STATUS_CONNECTING green and yellow alternating  joining Wi-Fi / server
+ *   STATUS_OFFLINE    red blinking     no network or server for a long time
  *   STATUS_ERROR      red on           fault
  *
  * Blinking is driven by an esp_timer, so it keeps running while the
@@ -28,6 +29,7 @@ typedef enum {
     STATUS_BUSY,
     STATUS_PLAYING,
     STATUS_OFFLINE,
+    STATUS_CONNECTING,
     STATUS_ERROR,
     STATUS_COUNT_,
 } status_t;

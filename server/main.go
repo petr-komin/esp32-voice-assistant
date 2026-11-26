@@ -1,6 +1,9 @@
 // Command server is the voice service for the ESP32 voice terminal.
 //
-// For now it is an echo service: the audio a device sends is returned unchanged.
+// A recorded utterance is transcribed, answered by the agent (a language model
+// that may call tool scripts) and sent back as speech. Without LLM_API_KEY the
+// server runs as an echo service, returning the audio it received, which is
+// enough to test the device's microphone, speaker and connection.
 // The device protocol is described in docs/protocol.md.
 package main
 
@@ -16,10 +19,19 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata" // Europe/Prague in minimal images
 
 	"github.com/coder/websocket"
+
+	"github.com/petr-komin/esp32-voice-assistant/server/internal/agent"
+	"github.com/petr-komin/esp32-voice-assistant/server/internal/llm"
+	"github.com/petr-komin/esp32-voice-assistant/server/internal/stt"
+	"github.com/petr-komin/esp32-voice-assistant/server/internal/tools"
+	"github.com/petr-komin/esp32-voice-assistant/server/internal/tts"
 )
 
 const (
@@ -35,21 +47,29 @@ const (
 
 // message is a control message carried in a text frame. Each type uses a subset of the fields.
 type message struct {
-	Type   string         `json:"type"`
-	Device string         `json:"device,omitempty"`
-	Token  string         `json:"token,omitempty"`
-	FW     string         `json:"fw,omitempty"`
-	Format string         `json:"format,omitempty"`
-	Rate   int            `json:"rate,omitempty"`
-	Code   string         `json:"code,omitempty"`
-	Action map[string]any `json:"action,omitempty"`
+	Type   string `json:"type"`
+	Device string `json:"device,omitempty"`
+	Token  string `json:"token,omitempty"`
+	FW     string `json:"fw,omitempty"`
+	// Battery voltage and estimated charge in hello and start; absent on USB power.
+	BatteryMV  int            `json:"battery_mv,omitempty"`
+	BatteryPct *int           `json:"battery_pct,omitempty"`
+	Format     string         `json:"format,omitempty"`
+	Rate       int            `json:"rate,omitempty"`
+	Code       string         `json:"code,omitempty"`
+	Action     map[string]any `json:"action,omitempty"`
 }
 
 type server struct {
 	token     string
-	recordDir string // when set, every utterance is saved here as WAV
+	recordDir string      // when set, every utterance is saved here as WAV
+	assistant *assistant  // nil: echo the audio back
+	echoSTT   transcriber // echo mode: transcribe and log what was said (optional)
 	log       *slog.Logger
 }
+
+// deviceID is the format scripts/provision.sh enforces.
+var deviceID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
 
 // protocolError is reported to the device as {"type":"error"} before the connection is closed.
 type protocolError struct {
@@ -100,8 +120,29 @@ func (s *server) session(ctx context.Context, c *websocket.Conn, log *slog.Logge
 	if subtle.ConstantTimeCompare([]byte(hello.Token), []byte(s.token)) != 1 {
 		return &protocolError{"auth", "invalid token from device " + hello.Device}
 	}
+	if !deviceID.MatchString(hello.Device) {
+		return &protocolError{"protocol", "invalid device id"}
+	}
 	log = log.With("device", hello.Device, "fw", hello.FW)
-	log.Info("device connected")
+	var bat battery
+	bat.update(hello)
+	if bat.level() != batteryUnknown {
+		log.Info("device connected", "battery_mv", bat.mv, "battery_pct", bat.pct)
+	} else {
+		log.Info("device connected")
+	}
+
+	// A nearly empty battery is announced before the device starts listening.
+	if s.assistant != nil && bat.level() == batteryCritical {
+		if warning, err := s.assistant.batteryWarning(ctx, bat, log); err != nil {
+			log.Warn("battery warning failed", "err", err)
+		} else if err := s.respond(ctx, c, warning, "battery_warning"); err != nil {
+			return err
+		}
+	}
+	if err := writeJSON(ctx, c, message{Type: "ready"}); err != nil {
+		return err
+	}
 
 	var audio []byte
 	recording := false
@@ -135,6 +176,7 @@ func (s *server) session(ctx context.Context, c *websocket.Conn, log *slog.Logge
 			if msg.Format != "pcm16" || msg.Rate != sampleRate {
 				return &protocolError{"format", fmt.Sprintf("unsupported %s/%d", msg.Format, msg.Rate)}
 			}
+			bat.update(msg)
 			audio = audio[:0]
 			recording = true
 			startedAt = time.Now()
@@ -154,7 +196,42 @@ func (s *server) session(ctx context.Context, c *websocket.Conn, log *slog.Logge
 				return err
 			}
 			s.save(audio, hello.Device, log)
-			if err := s.respond(ctx, c, audio); err != nil {
+			reply, action := audio, "echo"
+			if s.assistant == nil && s.echoSTT != nil {
+				// Runs beside the echo, so the reply is not delayed.
+				go s.logTranscript(append([]byte(nil), audio...), log)
+			}
+			if s.assistant != nil {
+				start := time.Now()
+				reply, action, err = s.assistant.reply(ctx, hello.Device, audio, bat, log)
+				if err != nil {
+					return err
+				}
+				log.Info("reply ready", "action", action, "ms", time.Since(start).Milliseconds())
+			}
+			if err := s.respond(ctx, c, reply, action); err != nil {
+				return err
+			}
+		case "sleep":
+			if recording {
+				return &protocolError{"protocol", "sleep during an utterance"}
+			}
+			log.Info("device going to sleep")
+			var farewell []byte
+			if s.assistant != nil {
+				if farewell, err = s.assistant.goodbye(ctx, log); err != nil {
+					return err
+				}
+			}
+			// Echo mode has nothing to say; done alone lets the device sleep.
+			// The connection stays open: closing it now would cut off the
+			// audio still buffered on the device, which disconnects itself.
+			if len(farewell) == 0 {
+				err = writeJSON(ctx, c, message{Type: "done", Action: map[string]any{"name": "goodbye", "bytes": 0}})
+			} else {
+				err = s.respond(ctx, c, farewell, "goodbye")
+			}
+			if err != nil {
 				return err
 			}
 		default:
@@ -177,8 +254,8 @@ func readHello(ctx context.Context, c *websocket.Conn) (message, error) {
 	return msg, nil
 }
 
-// respond sends the reply. For now it is the received audio, unchanged.
-func (s *server) respond(ctx context.Context, c *websocket.Conn, audio []byte) error {
+// respond sends the spoken reply in frames, then "done".
+func (s *server) respond(ctx context.Context, c *websocket.Conn, audio []byte, action string) error {
 	if err := writeJSON(ctx, c, message{Type: "audio_start", Format: "pcm16", Rate: sampleRate}); err != nil {
 		return err
 	}
@@ -188,7 +265,7 @@ func (s *server) respond(ctx context.Context, c *websocket.Conn, audio []byte) e
 			return err
 		}
 	}
-	return writeJSON(ctx, c, message{Type: "done", Action: map[string]any{"name": "echo", "bytes": len(audio)}})
+	return writeJSON(ctx, c, message{Type: "done", Action: map[string]any{"name": action, "bytes": len(audio)}})
 }
 
 func writeJSON(ctx context.Context, c *websocket.Conn, msg message) error {
@@ -241,7 +318,12 @@ func (s *server) mux() *http.ServeMux {
 }
 
 func main() {
-	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	// JSON for log collectors; LOG_FORMAT=text for a person watching a console.
+	var handler slog.Handler = slog.NewJSONHandler(os.Stdout, nil)
+	if os.Getenv("LOG_FORMAT") == "text" {
+		handler = slog.NewTextHandler(os.Stdout, nil)
+	}
+	log := slog.New(handler)
 
 	s := &server{
 		token:     os.Getenv("VOICE_TOKEN"),
@@ -251,6 +333,23 @@ func main() {
 	if len(s.token) < 16 {
 		log.Error("VOICE_TOKEN must be set and at least 16 characters long")
 		os.Exit(1)
+	}
+	if os.Getenv("ECHO") == "1" {
+		// Echo for testing the device; with an API key, also show what was said.
+		if key := os.Getenv("LLM_API_KEY"); key != "" {
+			s.echoSTT = newSTT(key)
+		}
+		log.Info("echo mode: the received audio is sent back", "transcribe", s.echoSTT != nil)
+	} else {
+		a, err := newAssistant(log)
+		if err != nil {
+			log.Error("cannot configure the assistant", "err", err)
+			os.Exit(1)
+		}
+		s.assistant = a
+		if a == nil {
+			log.Warn("LLM_API_KEY not set: echo mode, the received audio is sent back")
+		}
 	}
 	addr := os.Getenv("LISTEN_ADDR")
 	if addr == "" {
@@ -275,9 +374,77 @@ func main() {
 		_ = srv.Shutdown(shutdownCtx)
 	}()
 
-	log.Info("listening", "addr", addr, "record_dir", s.recordDir)
+	log.Info("listening", "addr", addr, "record_dir", s.recordDir, "echo", s.assistant == nil)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Error("server failed", "err", err)
 		os.Exit(1)
 	}
+}
+
+// newAssistant builds the speech pipeline from the environment (see
+// secrets/server.env.example). It returns nil without LLM_API_KEY.
+func newAssistant(log *slog.Logger) (*assistant, error) {
+	key := os.Getenv("LLM_API_KEY")
+	if key == "" {
+		return nil, nil
+	}
+	model := os.Getenv("LLM_MODEL")
+	if model == "" {
+		return nil, errors.New("LLM_MODEL must be set")
+	}
+	reg, err := tools.Load(envOr("TOOLS_DIR", "/tools"))
+	if err != nil {
+		return nil, fmt.Errorf("tools: %w", err)
+	}
+	loc, err := time.LoadLocation(envOr("TZ", "Europe/Prague"))
+	if err != nil {
+		return nil, err
+	}
+	base := envOr("LLM_BASE_URL", "https://api.x.ai/v1")
+	lang := envOr("TTS_LANGUAGE", "cs")
+	log.Info("assistant", "model", model, "tools", strings.Join(reg.Names(), ","),
+		"not_configured", strings.Join(reg.Skipped(), ","))
+	return &assistant{
+		stt: newSTT(key),
+		agent: &agent.Agent{
+			LLM:      &llm.OpenAI{BaseURL: base, APIKey: key, Model: model, MaxTokens: 400},
+			Tools:    reg,
+			Location: loc,
+			Log:      log,
+		},
+		tts: &tts.XAI{
+			BaseURL:  envOr("TTS_BASE_URL", base),
+			APIKey:   envOr("TTS_API_KEY", key),
+			Voice:    envOr("TTS_VOICE", "ara"),
+			Language: lang,
+		},
+	}, nil
+}
+
+func newSTT(key string) *stt.XAI {
+	return &stt.XAI{
+		BaseURL:  envOr("STT_BASE_URL", envOr("LLM_BASE_URL", "https://api.x.ai/v1")),
+		APIKey:   envOr("STT_API_KEY", key),
+		Language: envOr("STT_LANGUAGE", envOr("TTS_LANGUAGE", "cs")),
+	}
+}
+
+// logTranscript logs what was said in an echoed recording.
+func (s *server) logTranscript(audio []byte, log *slog.Logger) {
+	ctx, cancel := context.WithTimeout(context.Background(), replyTimeout)
+	defer cancel()
+	start := time.Now()
+	text, err := s.echoSTT.Transcribe(ctx, audio)
+	if err != nil {
+		log.Warn("transcription failed", "err", err)
+		return
+	}
+	log.Info("heard", "text", text, "ms", time.Since(start).Milliseconds())
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
 }

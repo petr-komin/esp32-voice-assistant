@@ -3,6 +3,7 @@
  */
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "audio.h"
@@ -22,6 +23,20 @@
 /* After playback the room still echoes; ignore the microphone for a moment. */
 #define ECHO_GUARD_MS 300
 #define IO_TIMEOUT_MS 1000
+
+/**
+ * Measure the battery and log it. @return true if a battery is fitted and
+ * below the cut-off voltage from menuconfig; @p mv gets the voltage, or -1
+ * without a battery, and @p pct the estimated charge. Always false when no
+ * divider is configured.
+ */
+bool app_battery_empty(int *mv, int *pct);
+
+/**
+ * Say "my battery is empty" from a clip built into the firmware (no network
+ * needed), with the red LED on. Blocks until the clip has played out.
+ */
+void app_play_battery_empty(void);
 
 /** VAD settings from menuconfig. */
 vad_config_t app_vad_config(void);

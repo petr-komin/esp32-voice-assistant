@@ -45,6 +45,14 @@ float dsp_rms(const int16_t *samples, size_t count);
 /** Largest absolute sample value in a block. */
 int32_t dsp_peak(const int16_t *samples, size_t count);
 
+/**
+ * Scale samples to @p percent of their level (playback volume).
+ *
+ * @param out      destination; may alias @p in
+ * @param percent  0..100; larger values are treated as 100
+ */
+void dsp_scale(const int16_t *in, int16_t *out, size_t count, unsigned percent);
+
 #ifdef __cplusplus
 }
 #endif

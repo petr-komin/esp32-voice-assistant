@@ -1,6 +1,7 @@
 /*
  * Wi-Fi station: connects to one access point and reconnects with
- * exponential back-off when the link drops.
+ * exponential back-off when the link drops. While connected, the signal
+ * strength is logged every few seconds.
  */
 #pragma once
 
@@ -20,6 +21,12 @@ esp_err_t wifi_sta_start(const char *ssid, const char *password);
 bool wifi_sta_wait_connected(uint32_t timeout_ms);
 
 bool wifi_sta_is_connected(void);
+
+/** Signal strength of the current access point. @return false if not connected. */
+bool wifi_sta_rssi(int *rssi_dbm);
+
+/** Disconnect and switch the radio off, e.g. before deep sleep. No reconnects follow. */
+void wifi_sta_stop(void);
 
 #ifdef __cplusplus
 }

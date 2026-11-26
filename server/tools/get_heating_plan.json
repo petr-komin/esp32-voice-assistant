@@ -1,6 +1,6 @@
 {
   "name": "get_heating_plan",
-  "description": "Nastavení termostatu v chatce. ted_zadana_c je žádaná teplota právě teď; 0 znamená, že se v té hodině netopí (říkej „netopí se“, ne „nula stupňů“). po_hodinach pro dnešek a zítřek říká žádanou teplotu pro každou hodinu (\"7:00\" platí od 7:00 do 7:59). upravene_hodiny jsou hodiny změněné proti výchozímu rozvrhu. Jestli topení právě hřeje, říká get_sensors. Před nastavením teploty tento nástroj volat nemusíš.",
+  "description": "Nastavení termostatu v chatce. ted_zadana_c je žádaná teplota právě teď a ted_plati_do, do kolika hodin platí; 0 znamená, že se netopí (říkej „netopí se“, ne „nula stupňů“). useky pro dnešek a zítřek jsou souvislé úseky se stejnou žádanou teplotou: od je začátek, do je konec úseku (od 13:00 do 14:00 = jednu hodinu, končí ve dvě). Časy říkej přesně podle od a do, nic nepřepočítávej. upravene_hodiny jsou hodiny změněné proti výchozímu rozvrhu. Jestli topení právě hřeje, říká get_sensors. Před nastavením teploty tento nástroj volat nemusíš.",
   "parameters": {
     "type": "object",
     "properties": {}

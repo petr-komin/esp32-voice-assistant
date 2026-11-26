@@ -65,6 +65,7 @@ static void play(const int16_t *pcm, size_t samples)
         samples -= n;
     }
     vTaskDelay(pdMS_TO_TICKS(audio_speaker_drain_ms()));
+    audio_speaker_idle();
 }
 
 static void finish_recording(vad_event_t event, bool full)

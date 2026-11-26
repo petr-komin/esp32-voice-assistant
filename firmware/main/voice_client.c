@@ -16,6 +16,7 @@
 #include "freertos/queue.h"
 #include "freertos/ringbuf.h"
 #include "freertos/task.h"
+#include "power.h"
 #include "protocol.h"
 #include "status_led.h"
 #include "vad.h"
@@ -34,13 +35,27 @@ static const char *TAG = "voice";
 #define MAX_REPLY_MS           60000
 #define ERROR_SHOW_MS          2000
 #define WIFI_WAIT_MS           1000
+#define OFFLINE_ALARM_MS       30000 /* connecting longer than this shows red */
+#define SLEEP_AFTER_MS         (CONFIG_VT_SLEEP_AFTER_S * 1000U) /* 0 = never */
+#define WS_CLOSE_TIMEOUT_MS    1000
+#define GOODBYE_TIMEOUT_MS     10000 /* no goodbye by then: sleep silently */
+/* hello -> ready; the server may first speak a battery warning (up to 8 s). */
+#define READY_TIMEOUT_MS 15000
+#if CONFIG_VT_BATTERY_GPIO >= 0
+#define BATTERY_CHECK_MS (CONFIG_VT_BATTERY_CHECK_S * 1000U)
+#endif
 
 #define WS_BUFFER_BYTES       4096 /* holds a whole 3200-byte audio frame */
 #define WS_SEND_TIMEOUT_MS    1000
 #define WS_RECONNECT_MS       3000
-#define PLAYBACK_BUFFER_BYTES (16 * 1024) /* 0.5 s; the server is throttled by TCP */
-#define PLAYBACK_CHUNK_BYTES  1600
-#define CONTROL_MSG_MAX       256
+#define PLAYBACK_BUFFER_BYTES (32 * 1024) /* 1 s; the server is throttled by TCP */
+/* Jitter buffer: after running dry, wait for this much audio before playing
+ * again, so Wi-Fi retransmissions cause one short pause instead of stuttering. */
+#define PREBUFFER_BYTES      (AUDIO_SAMPLE_RATE_HZ * 2 * 300 / 1000) /* 300 ms */
+#define PREBUFFER_WAIT_MS    500 /* a short or final piece plays after this anyway */
+#define PLAYER_POLL_MS       20
+#define PLAYBACK_CHUNK_BYTES 1600
+#define CONTROL_MSG_MAX      256
 
 #define APP_TASK_STACK    6144
 #define APP_TASK_PRIO     5
@@ -55,6 +70,8 @@ static const char *TAG = "voice";
 
 typedef enum { ST_OFFLINE, ST_IDLE, ST_RECORDING, ST_WAITING, ST_PLAYING } state_t;
 
+typedef enum { SLEEP_NOT_YET, SLEEP_IDLE, SLEEP_BATTERY } sleep_reason_t;
+
 typedef enum { EV_CONNECTED, EV_DISCONNECTED, EV_MESSAGE } event_kind_t;
 
 typedef struct {
@@ -64,6 +81,7 @@ typedef struct {
 
 static const device_config_t *s_cfg;
 static esp_websocket_client_handle_t s_ws;
+static bool s_ws_started;
 static QueueHandle_t s_events;
 static RingbufHandle_t s_playback;
 
@@ -78,6 +96,11 @@ static TickType_t s_error_until;
 static bool s_error_shown;
 static bool s_ack;
 static bool s_reply_complete;
+static bool s_goodbye; /* asked the server for a goodbye; sleep after it */
+static bool s_talked;  /* someone spoke since wake-up; only then say goodbye */
+static bool s_battery_empty; /* say so before sleeping */
+static bool s_awaiting_ready; /* hello sent; listen once the server says ready */
+static TickType_t s_hello_at;
 static size_t s_bytes_sent;
 static vad_t s_vad;
 static vad_preroll_t s_preroll;
@@ -95,14 +118,25 @@ static const char *state_name(state_t st)
     return NAMES[st];
 }
 
+static uint32_t ms_in_state(void)
+{
+    return pdTICKS_TO_MS(xTaskGetTickCount() - s_state_since);
+}
+
 static void show_state(void)
 {
     static const status_t STATUS[] = {
-        [ST_OFFLINE] = STATUS_OFFLINE,     [ST_IDLE] = STATUS_LISTENING,
+        [ST_OFFLINE] = STATUS_CONNECTING,  [ST_IDLE] = STATUS_LISTENING,
         [ST_RECORDING] = STATUS_RECORDING, [ST_WAITING] = STATUS_BUSY,
         [ST_PLAYING] = STATUS_PLAYING,
     };
-    if (!s_error_shown) {
+    if (s_error_shown) {
+        return;
+    }
+    /* A reconnect usually takes seconds; only a long outage is shown as a fault. */
+    if (s_state == ST_OFFLINE && ms_in_state() > OFFLINE_ALARM_MS) {
+        status_led_set(STATUS_OFFLINE);
+    } else {
         status_led_set(STATUS[s_state]);
     }
 }
@@ -114,12 +148,8 @@ static void set_state(state_t st)
     }
     s_state = st;
     s_state_since = xTaskGetTickCount();
+    power_activity();
     show_state();
-}
-
-static uint32_t ms_in_state(void)
-{
-    return pdTICKS_TO_MS(xTaskGetTickCount() - s_state_since);
 }
 
 /* Show a fault on the red LED for a while; the state machine keeps running. */
@@ -142,17 +172,66 @@ static void update_error_display(void)
 /* Drop the connection; esp_websocket_client reconnects on its own. */
 static void restart_connection(void)
 {
+    s_awaiting_ready = false;
     set_state(ST_OFFLINE);
     esp_websocket_client_stop(s_ws);
     esp_websocket_client_start(s_ws);
 }
 
+static void enter_sleep(void);
+
 static void go_idle(void)
 {
     vTaskDelay(pdMS_TO_TICKS(audio_speaker_drain_ms()));
+    audio_speaker_idle();
+    if (s_goodbye) { /* the goodbye has played, or failed */
+        enter_sleep();
+    }
     audio_mic_discard();
     vad_reset(&s_vad);
     set_state(ST_IDLE);
+}
+
+/* Idle for too long, or the battery is empty (checked every BATTERY_CHECK_MS). */
+static sleep_reason_t sleep_due(void)
+{
+    if (SLEEP_AFTER_MS > 0 && power_idle_ms() >= SLEEP_AFTER_MS) {
+        ESP_LOGI(TAG, "no activity for %u s, going to sleep", (unsigned)CONFIG_VT_SLEEP_AFTER_S);
+        return SLEEP_IDLE;
+    }
+#if CONFIG_VT_BATTERY_GPIO >= 0
+    static TickType_t s_last_check;
+    if (xTaskGetTickCount() - s_last_check >= pdMS_TO_TICKS(BATTERY_CHECK_MS)) {
+        s_last_check = xTaskGetTickCount();
+        int mv;
+        int pct;
+        if (app_battery_empty(&mv, &pct)) {
+            ESP_LOGW(TAG, "battery empty (%d mV), going to sleep", mv);
+            s_battery_empty = true;
+            return SLEEP_BATTERY;
+        }
+    }
+#endif
+    return SLEEP_NOT_YET;
+}
+
+/* Shut everything down and enter deep sleep; shaking the device wakes it. */
+static void enter_sleep(void)
+{
+    if (s_battery_empty) {
+        app_play_battery_empty();
+    }
+    status_led_set(STATUS_OFF);
+    if (s_ws_started) {
+        if (esp_websocket_client_is_connected(s_ws)) {
+            esp_websocket_client_close(s_ws, pdMS_TO_TICKS(WS_CLOSE_TIMEOUT_MS));
+        } else {
+            esp_websocket_client_stop(s_ws);
+        }
+    }
+    wifi_sta_stop();
+    audio_sleep();
+    power_deep_sleep();
 }
 
 /* ------------------------------------------------------------------------ */
@@ -187,18 +266,31 @@ static bool send_frame(void)
     return true;
 }
 
+/* Measure the battery for the server; the periodic check acts on a low cell. */
+static proto_battery_t read_battery(void)
+{
+    proto_battery_t battery;
+    (void)app_battery_empty(&battery.mv, &battery.pct);
+    return battery;
+}
+
 static void send_hello(void)
 {
     char buf[CONTROL_MSG_MAX];
+    const proto_battery_t battery = read_battery();
     const int len = proto_build_hello(buf, sizeof(buf), s_cfg->device_id, s_cfg->token,
-                                      esp_app_get_description()->version);
-    send_text(buf, len);
+                                      esp_app_get_description()->version, &battery);
+    if (send_text(buf, len)) {
+        s_awaiting_ready = true;
+        s_hello_at = xTaskGetTickCount();
+    }
 }
 
 static void start_utterance(void)
 {
     char buf[CONTROL_MSG_MAX];
-    if (!send_text(buf, proto_build_start(buf, sizeof(buf), AUDIO_SAMPLE_RATE_HZ))) {
+    const proto_battery_t battery = read_battery();
+    if (!send_text(buf, proto_build_start(buf, sizeof(buf), AUDIO_SAMPLE_RATE_HZ, &battery))) {
         return;
     }
     s_ack = false;
@@ -206,11 +298,26 @@ static void start_utterance(void)
     atomic_store(&s_bytes_received, 0);
     atomic_store(&s_bytes_played, 0);
     set_state(ST_RECORDING);
+    s_talked = true;
     ESP_LOGI(TAG, "speech (level %.0f), streaming", (double)s_vad.level);
 
     /* The first frame carries the audio from just before speech was detected. */
     s_frame_len = vad_preroll_drain(&s_preroll, s_frame, sizeof(s_frame) / sizeof(s_frame[0]));
     send_frame();
+}
+
+/* Ask the server for a goodbye; go_idle() or a timeout then puts the device to sleep. */
+static void start_goodbye(void)
+{
+    char buf[CONTROL_MSG_MAX];
+    if (!send_text(buf, proto_build_sleep(buf, sizeof(buf)))) {
+        enter_sleep();
+    }
+    s_goodbye = true;
+    s_reply_complete = false;
+    atomic_store(&s_bytes_received, 0);
+    atomic_store(&s_bytes_played, 0);
+    set_state(ST_WAITING);
 }
 
 static void end_utterance(void)
@@ -264,6 +371,14 @@ static void handle_message(const proto_msg_t *msg)
             go_idle();
         }
         break;
+    case PROTO_MSG_READY:
+        s_awaiting_ready = false;
+        if (s_state == ST_OFFLINE) { /* not when a battery warning is still playing */
+            go_idle();
+            ESP_LOGI(TAG, "listening (noise %.0f, threshold %.0f)", (double)s_vad.noise,
+                     (double)vad_start_threshold(&s_vad));
+        }
+        break;
     case PROTO_MSG_UNKNOWN:
         ESP_LOGW(TAG, "ignoring unknown message");
         break;
@@ -275,17 +390,17 @@ static void handle_event(const app_event_t *ev)
     switch (ev->kind) {
     case EV_CONNECTED:
         ESP_LOGI(TAG, "connected to server");
+        /* The server may speak a battery warning before "ready". */
+        s_reply_complete = false;
+        atomic_store(&s_bytes_received, 0);
+        atomic_store(&s_bytes_played, 0);
         send_hello();
-        if (s_state == ST_OFFLINE) {
-            go_idle();
-            ESP_LOGI(TAG, "listening (noise %.0f, threshold %.0f)", (double)s_vad.noise,
-                     (double)vad_start_threshold(&s_vad));
-        }
         break;
     case EV_DISCONNECTED:
         if (s_state != ST_OFFLINE && s_state != ST_IDLE) {
             show_error("connection lost during a request");
         }
+        s_awaiting_ready = false;
         if (s_state != ST_OFFLINE) {
             ESP_LOGW(TAG, "disconnected from server");
             set_state(ST_OFFLINE);
@@ -346,18 +461,36 @@ static void on_ws_event(void *arg, esp_event_base_t base, int32_t id, void *data
 /* ------------------------------------------------------------------------ */
 /* Tasks                                                                     */
 
+static size_t playback_buffered(void)
+{
+    return PLAYBACK_BUFFER_BYTES - xRingbufferGetCurFreeSize(s_playback);
+}
+
 static void player_task(void *arg)
 {
     (void)arg;
     static int16_t pcm[PLAYBACK_CHUNK_BYTES / 2 + 1];
     uint8_t *const bytes = (uint8_t *)pcm;
-    size_t pending = 0; /* an odd byte left from the previous chunk */
+    size_t pending = 0;  /* an odd byte left from the previous chunk */
+    bool starved = true; /* buffer ran dry: refill before playing */
 
     for (;;) {
+        if (starved) {
+            while (playback_buffered() == 0) {
+                vTaskDelay(pdMS_TO_TICKS(PLAYER_POLL_MS));
+            }
+            const TickType_t since = xTaskGetTickCount();
+            while (playback_buffered() < PREBUFFER_BYTES &&
+                   xTaskGetTickCount() - since < pdMS_TO_TICKS(PREBUFFER_WAIT_MS)) {
+                vTaskDelay(pdMS_TO_TICKS(PLAYER_POLL_MS));
+            }
+            starved = false;
+        }
         size_t len = 0;
-        uint8_t *data =
-            xRingbufferReceiveUpTo(s_playback, &len, portMAX_DELAY, PLAYBACK_CHUNK_BYTES);
+        uint8_t *data = xRingbufferReceiveUpTo(s_playback, &len, pdMS_TO_TICKS(PLAYER_POLL_MS),
+                                               PLAYBACK_CHUNK_BYTES);
         if (data == NULL) {
+            starved = true;
             continue;
         }
         memcpy(&bytes[pending], data, len);
@@ -382,10 +515,16 @@ static void player_task(void *arg)
 static void app_task(void *arg)
 {
     (void)arg;
-    status_led_set(STATUS_OFFLINE);
+    s_state_since = xTaskGetTickCount();
+    show_state();
     while (!wifi_sta_wait_connected(WIFI_WAIT_MS)) {
+        show_state(); /* turns red once Wi-Fi has been missing for a while */
+        if (sleep_due() != SLEEP_NOT_YET) { /* no network: no goodbye */
+            enter_sleep();
+        }
     }
     ESP_ERROR_CHECK(esp_websocket_client_start(s_ws));
+    s_ws_started = true;
 
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
     ESP_ERROR_CHECK(app_calibrate_noise(&s_vad, s_block));
@@ -408,12 +547,37 @@ static void app_task(void *arg)
 
         switch (s_state) {
         case ST_OFFLINE:
+            show_state(); /* connecting, or red after OFFLINE_ALARM_MS */
+            if (s_awaiting_ready &&
+                xTaskGetTickCount() - s_hello_at > pdMS_TO_TICKS(READY_TIMEOUT_MS)) {
+                show_error("server did not get ready");
+                restart_connection();
+            } else if (s_goodbye || sleep_due() != SLEEP_NOT_YET) {
+                enter_sleep();
+            }
             break;
 
         case ST_IDLE:
             vad_preroll_push(&s_preroll, s_block);
             if (vad == VAD_START && ms_in_state() >= ECHO_GUARD_MS) {
                 start_utterance();
+                break;
+            }
+            switch (sleep_due()) {
+            case SLEEP_IDLE:
+                /* Woken by a slammed door or a passing truck: nobody to say goodbye to. */
+                if (s_talked) {
+                    start_goodbye();
+                } else {
+                    ESP_LOGI(TAG, "nobody spoke since wake-up, sleeping silently");
+                    enter_sleep();
+                }
+                break;
+            case SLEEP_BATTERY: /* the built-in clip, no network round trip */
+                enter_sleep();
+                break;
+            case SLEEP_NOT_YET:
+                break;
             }
             break;
 
@@ -432,7 +596,10 @@ static void app_task(void *arg)
             break;
 
         case ST_WAITING:
-            if (ms_in_state() > AUDIO_START_TIMEOUT_MS) {
+            if (s_goodbye && ms_in_state() > GOODBYE_TIMEOUT_MS) {
+                ESP_LOGW(TAG, "no goodbye from server");
+                enter_sleep();
+            } else if (ms_in_state() > AUDIO_START_TIMEOUT_MS) {
                 show_error("no reply from server");
                 restart_connection();
             }

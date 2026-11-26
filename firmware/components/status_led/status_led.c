@@ -12,7 +12,8 @@ static const char *TAG = "status_led";
 
 #define BLINK_HALF_PERIOD_US (150 * 1000)
 
-typedef enum { LED_OFF, LED_ON, LED_BLINK } led_mode_t;
+/* LED_BLINK_ALT is on while LED_BLINK is off, for alternating patterns. */
+typedef enum { LED_OFF, LED_ON, LED_BLINK, LED_BLINK_ALT } led_mode_t;
 
 enum { GREEN, YELLOW, RED, LED_COUNT };
 
@@ -25,6 +26,7 @@ static const led_mode_t PATTERNS[STATUS_COUNT_][LED_COUNT] = {
     [STATUS_BUSY] = {LED_OFF, LED_ON, LED_OFF},
     [STATUS_PLAYING] = {LED_OFF, LED_BLINK, LED_OFF},
     [STATUS_OFFLINE] = {LED_OFF, LED_OFF, LED_BLINK},
+    [STATUS_CONNECTING] = {LED_BLINK, LED_BLINK_ALT, LED_OFF},
     [STATUS_ERROR] = {LED_OFF, LED_OFF, LED_ON},
 };
 
@@ -39,7 +41,8 @@ static void refresh(void)
     const bool phase = atomic_load(&s_phase);
     for (int i = 0; i < LED_COUNT; i++) {
         const led_mode_t mode = PATTERNS[status][i];
-        const bool on = mode == LED_ON || (mode == LED_BLINK && phase);
+        const bool on =
+            mode == LED_ON || (mode == LED_BLINK && phase) || (mode == LED_BLINK_ALT && !phase);
         gpio_set_level(s_gpio[i], on ? 1 : 0);
     }
 }

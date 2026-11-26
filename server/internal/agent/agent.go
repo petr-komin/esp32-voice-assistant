@@ -44,9 +44,15 @@ type Agent struct {
 type Conversation struct {
 	history []llm.Message
 	last    time.Time // end of the last answered utterance
+	status  string    // current state of the device, e.g. its battery
 }
 
-// Reset forgets the conversation.
+// SetStatus sets what the model is told about the device's current state
+// (battery and the like). It goes into the system prompt of every call, not
+// into the history, so the model always sees only the latest value.
+func (c *Conversation) SetStatus(s string) { c.status = s }
+
+// Reset forgets the conversation; the device status stays.
 func (c *Conversation) Reset() { c.history, c.last = nil, time.Time{} }
 
 // Ask answers one utterance and remembers the exchange.
@@ -77,7 +83,7 @@ func (a *Agent) Ask(ctx context.Context, conv *Conversation, text string) (strin
 
 	turn := []llm.Message{{Role: "user", Content: text}}
 	for step := 0; step < maxSteps; step++ {
-		msgs := append([]llm.Message{a.system(defs)}, conv.history...)
+		msgs := append([]llm.Message{a.system(defs, conv.status)}, conv.history...)
 		msgs = append(msgs, turn...)
 		// The last step gets no tools, so the model has to answer.
 		stepDefs := defs
@@ -122,7 +128,7 @@ func (a *Agent) now() time.Time {
 	return time.Now()
 }
 
-func (a *Agent) system(tools []llm.Tool) llm.Message {
+func (a *Agent) system(tools []llm.Tool, status string) llm.Message {
 	prompt := a.SystemPrompt
 	if prompt == "" {
 		prompt = DefaultSystemPrompt
@@ -133,6 +139,9 @@ func (a *Agent) system(tools []llm.Tool) llm.Message {
 	}
 	t := a.now().In(loc)
 	prompt += fmt.Sprintf("\nAktuální datum a čas: %s, %s.\n", czechWeekday[t.Weekday()], t.Format("2. 1. 2006 15:04"))
+	if status != "" {
+		prompt += status + "\n"
+	}
 	// The model cannot tell a missing tool from one it has not thought of; name
 	// what is available so that it says "that is not possible yet" instead of
 	// promising an action it cannot take.

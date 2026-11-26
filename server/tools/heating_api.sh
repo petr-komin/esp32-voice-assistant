@@ -32,20 +32,30 @@ heating_api() {
     rm -f "$out"
 }
 
-# Compact view of the state for the model. A 24-item array invites
-# off-by-one reading, so the plan is a map "H:00" -> target temperature and
-# the current target is spelled out; 0 (no heating) is given as words, or
-# the model reads it out as "zero degrees".
+# Compact view of the state for the model. The plan is given as segments with
+# an explicit start and end ("od 13:00 do 14:00: 30"): from a per-hour list
+# ("13:00": 30) the model kept reading the hour as the end of the slot and
+# shifted every answer by an hour. Equal neighbouring hours are merged, and
+# 0 (no heating) is given as words, or the model reads it out as "zero degrees".
 # shellcheck disable=SC2034,SC2016 # a jq program, used by the scripts that source this file
 heating_summary='
   def target: if . == 0 then "netopí se" else . end;
-  {
-      ted_hodina: .currentHour,
-      ted_zadana_c: (.days[0].plan[.currentHour] | target),
+  def runs:
+    . as $p
+    | reduce range(0; length) as $h ([];
+        if length > 0 and .[-1].value == $p[$h] then .[-1].to = $h + 1
+        else . + [{from: $h, to: ($h + 1), value: $p[$h]}] end);
+  def show: {od: "\(.from):00", "do": "\(.to):00", zadana_c: (.value | target)};
+  .currentHour as $now
+  | (.days[0].plan | runs | map(select(.from <= $now and $now < .to)) | first) as $cur
+  | {
+      ted_hodina: $now,
+      ted_zadana_c: ($cur.value | target),
+      ted_plati_do: "\($cur.to):00",
       dny: [.days[] | {
         den: (if .day == "today" then "dnes" else "zitra" end),
         datum: .date,
-        po_hodinach: (.plan | to_entries | map({key: "\(.key):00", value: (.value | target)}) | from_entries),
+        useky: [.plan | runs[] | show],
         upravene_hodiny: (.overrides | keys | map(tonumber) | sort)
       }]
     }'

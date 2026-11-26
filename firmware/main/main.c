@@ -4,11 +4,16 @@
  * Brings up the hardware and starts the application selected in menuconfig.
  * app_main() returns once the application tasks are running.
  */
+#include "app_common.h"
 #include "audio.h"
+#include "battery.h"
 #include "esp_app_desc.h"
 #include "esp_check.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "power.h"
 #include "sdkconfig.h"
 #include "status_led.h"
 
@@ -32,10 +37,14 @@ static esp_err_t init_hardware(void)
     ESP_RETURN_ON_ERROR(status_led_init(&led_cfg), TAG, "LEDs");
     status_led_set(STATUS_BOOTING);
 
+    ESP_RETURN_ON_ERROR(power_init(CONFIG_VT_WAKE_GPIO), TAG, "wake switch");
+
     const audio_speaker_config_t speaker_cfg = {
         .bclk_gpio = CONFIG_VT_SPEAKER_BCLK_GPIO,
         .ws_gpio = CONFIG_VT_SPEAKER_WS_GPIO,
         .data_gpio = CONFIG_VT_SPEAKER_DATA_GPIO,
+        .sd_gpio = CONFIG_VT_SPEAKER_SD_GPIO,
+        .volume_pct = CONFIG_VT_SPEAKER_VOLUME_PCT,
     };
     ESP_RETURN_ON_ERROR(audio_speaker_init(&speaker_cfg), TAG, "speaker");
 
@@ -51,6 +60,11 @@ static esp_err_t init_hardware(void)
         .gain_shift = CONFIG_VT_MIC_GAIN_SHIFT,
     };
     ESP_RETURN_ON_ERROR(audio_mic_init(&mic_cfg), TAG, "microphone");
+
+#if CONFIG_VT_BATTERY_GPIO >= 0
+    ESP_RETURN_ON_ERROR(battery_init(CONFIG_VT_BATTERY_GPIO, CONFIG_VT_BATTERY_DIVIDER_X100), TAG,
+                        "battery");
+#endif
     return ESP_OK;
 }
 
@@ -77,6 +91,16 @@ void app_main(void)
              app->idf_ver, (int)esp_reset_reason());
 
     esp_err_t err = init_hardware();
+    int battery_mv;
+    int battery_pct;
+    if (err == ESP_OK && app_battery_empty(&battery_mv, &battery_pct)) {
+        /* Measured before Wi-Fi starts, so the cell is not under load yet. */
+        ESP_LOGW(TAG, "battery empty (%d mV), back to sleep", battery_mv);
+        app_play_battery_empty();
+        status_led_set(STATUS_OFF);
+        audio_sleep();
+        power_deep_sleep();
+    }
     if (err == ESP_OK) {
         err = start_app();
     }

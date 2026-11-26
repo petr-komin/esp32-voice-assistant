@@ -31,7 +31,9 @@ typedef struct {
 typedef struct {
     int bclk_gpio;
     int ws_gpio;
-    int data_gpio; /**< ESP32 output -> amplifier DIN */
+    int data_gpio;       /**< ESP32 output -> amplifier DIN */
+    int sd_gpio;         /**< ESP32 output -> amplifier SD_MODE, -1 if not wired */
+    unsigned volume_pct; /**< playback level, 1..100 % of full scale */
 } audio_speaker_config_t;
 
 esp_err_t audio_mic_init(const audio_mic_config_t *cfg);
@@ -54,6 +56,18 @@ esp_err_t audio_speaker_write(const int16_t *pcm, size_t samples, uint32_t timeo
 
 /** Time the DMA buffers need to play out what was last queued, in milliseconds. */
 uint32_t audio_speaker_drain_ms(void);
+
+/**
+ * Shut the amplifier down (SD_MODE low) until the next audio_speaker_write().
+ * Call once the queued audio has played out (see audio_speaker_drain_ms()).
+ */
+void audio_speaker_idle(void);
+
+/**
+ * Prepare for deep sleep: stop both I2S channels (the INMP441 sleeps once its
+ * clock stops) and hold the amplifier in shutdown while the chip sleeps.
+ */
+void audio_sleep(void);
 
 #ifdef __cplusplus
 }

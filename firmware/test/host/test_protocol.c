@@ -74,35 +74,66 @@ static void test_parse_respects_length(void)
 static void test_builds_hello_with_escaping(void)
 {
     char buf[128];
-    const int len = proto_build_hello(buf, sizeof(buf), "box\"1", "tok\\en", "1.0");
+    const int len = proto_build_hello(buf, sizeof(buf), "box\"1", "tok\\en", "1.0", NULL);
     TEST_ASSERT_GREATER_THAN(0, len);
     TEST_ASSERT_EQUAL_STRING(
         "{\"type\":\"hello\",\"device\":\"box\\\"1\",\"token\":\"tok\\\\en\",\"fw\":\"1.0\"}", buf);
     TEST_ASSERT_EQUAL_INT((int)strlen(buf), len);
 }
 
+static void test_hello_carries_battery_voltage(void)
+{
+    char buf[128];
+    const proto_battery_t battery = {.mv = 3280, .pct = 63};
+    TEST_ASSERT_GREATER_THAN(0, proto_build_hello(buf, sizeof(buf), "box", "t", "1", &battery));
+    TEST_ASSERT_EQUAL_STRING(
+        "{\"type\":\"hello\",\"device\":\"box\",\"token\":\"t\",\"fw\":\"1\","
+        "\"battery_mv\":3280,\"battery_pct\":63}",
+        buf);
+
+    TEST_ASSERT_GREATER_THAN(0, proto_build_start(buf, sizeof(buf), 16000, &battery));
+    TEST_ASSERT_EQUAL_STRING("{\"type\":\"start\",\"format\":\"pcm16\",\"rate\":16000,"
+                             "\"battery_mv\":3280,\"battery_pct\":63}",
+                             buf);
+
+    /* USB power: no battery fields at all. */
+    const proto_battery_t none = {.mv = -1, .pct = 0};
+    TEST_ASSERT_GREATER_THAN(0, proto_build_start(buf, sizeof(buf), 16000, &none));
+    TEST_ASSERT_EQUAL_STRING("{\"type\":\"start\",\"format\":\"pcm16\",\"rate\":16000}", buf);
+}
+
+static void test_parses_ready(void)
+{
+    proto_msg_t msg;
+    const char *text = "{\"type\":\"ready\"}";
+    TEST_ASSERT_TRUE(proto_parse(text, strlen(text), &msg));
+    TEST_ASSERT_EQUAL(PROTO_MSG_READY, msg.type);
+}
+
 static void test_builds_start_and_end(void)
 {
     char buf[64];
-    TEST_ASSERT_GREATER_THAN(0, proto_build_start(buf, sizeof(buf), 16000));
+    TEST_ASSERT_GREATER_THAN(0, proto_build_start(buf, sizeof(buf), 16000, NULL));
     TEST_ASSERT_EQUAL_STRING("{\"type\":\"start\",\"format\":\"pcm16\",\"rate\":16000}", buf);
     TEST_ASSERT_GREATER_THAN(0, proto_build_end(buf, sizeof(buf)));
     TEST_ASSERT_EQUAL_STRING("{\"type\":\"end\"}", buf);
+    TEST_ASSERT_GREATER_THAN(0, proto_build_sleep(buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING("{\"type\":\"sleep\"}", buf);
 }
 
 static void test_builder_reports_small_buffer(void)
 {
     char buf[8];
     TEST_ASSERT_EQUAL_INT(-1, proto_build_end(buf, sizeof(buf)));
-    TEST_ASSERT_EQUAL_INT(-1, proto_build_start(buf, sizeof(buf), 16000));
-    TEST_ASSERT_EQUAL_INT(-1, proto_build_start(buf, 0, 16000));
+    TEST_ASSERT_EQUAL_INT(-1, proto_build_start(buf, sizeof(buf), 16000, NULL));
+    TEST_ASSERT_EQUAL_INT(-1, proto_build_start(buf, 0, 16000, NULL));
 }
 
 static void test_builder_rejects_invalid_arguments(void)
 {
     char buf[128];
-    TEST_ASSERT_EQUAL_INT(-1, proto_build_hello(buf, sizeof(buf), NULL, "t", "1"));
-    TEST_ASSERT_EQUAL_INT(-1, proto_build_start(buf, sizeof(buf), 0));
+    TEST_ASSERT_EQUAL_INT(-1, proto_build_hello(buf, sizeof(buf), NULL, "t", "1", NULL));
+    TEST_ASSERT_EQUAL_INT(-1, proto_build_start(buf, sizeof(buf), 0, NULL));
 }
 
 int main(void)
@@ -116,6 +147,8 @@ int main(void)
     RUN_TEST(test_rejects_malformed_input);
     RUN_TEST(test_parse_respects_length);
     RUN_TEST(test_builds_hello_with_escaping);
+    RUN_TEST(test_hello_carries_battery_voltage);
+    RUN_TEST(test_parses_ready);
     RUN_TEST(test_builds_start_and_end);
     RUN_TEST(test_builder_reports_small_buffer);
     RUN_TEST(test_builder_rejects_invalid_arguments);

@@ -65,3 +65,15 @@ int32_t dsp_peak(const int16_t *samples, size_t count)
     }
     return peak;
 }
+
+void dsp_scale(const int16_t *in, int16_t *out, size_t count, unsigned percent)
+{
+    if (percent > 100) {
+        percent = 100;
+    }
+    /* Q15 factor; |sample * factor| fits int32, and the result fits int16. */
+    const int32_t factor = (int32_t)(percent * 32768U / 100U);
+    for (size_t i = 0; i < count; i++) {
+        out[i] = (int16_t)(((int32_t)in[i] * factor) >> 15);
+    }
+}

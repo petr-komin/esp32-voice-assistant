@@ -1,11 +1,74 @@
 #include "app_common.h"
 
+#include "battery.h"
 #include "dsp.h"
+#include "esp_log.h"
+#include "esp_task_wdt.h"
+#include "status_led.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
 #define SETTLE_MS          300
 #define CALIBRATION_BLOCKS MS_TO_BLOCKS(500)
+
+static const char *TAG = "app";
+
+#if CONFIG_VT_BATTERY_LIFEPO4
+#define BATTERY_CHEMISTRY BATTERY_LIFEPO4
+#else
+#define BATTERY_CHEMISTRY BATTERY_LIPO
+#endif
+
+bool app_battery_empty(int *mv, int *pct)
+{
+    *mv = -1;
+    *pct = 0;
+#if CONFIG_VT_BATTERY_GPIO >= 0
+    int measured;
+    const esp_err_t err = battery_read_mv(&measured);
+    if (err == ESP_ERR_NOT_FOUND) {
+        ESP_LOGD(TAG, "no battery (%d mV)", measured);
+        return false;
+    }
+    if (err != ESP_OK) {
+        return false;
+    }
+    *mv = measured;
+    *pct = battery_percent(BATTERY_CHEMISTRY, measured);
+    ESP_LOGI(TAG, "battery %d mV (~%d %%)", measured, *pct);
+    return CONFIG_VT_BATTERY_CUTOFF_MV > 0 && measured < CONFIG_VT_BATTERY_CUTOFF_MV;
+#else
+    return false;
+#endif
+}
+
+/* tts-clip output: 16 kHz 16-bit mono PCM, see server/cmd/tts-clip. */
+extern const uint8_t battery_empty_pcm_start[] asm("_binary_battery_empty_pcm_start");
+extern const uint8_t battery_empty_pcm_end[] asm("_binary_battery_empty_pcm_end");
+
+#define CLIP_CHUNK_SAMPLES (AUDIO_SAMPLE_RATE_HZ / 10)
+
+void app_play_battery_empty(void)
+{
+    status_led_set(STATUS_ERROR);
+    const int16_t *pcm = (const int16_t *)battery_empty_pcm_start;
+    size_t samples = (size_t)(battery_empty_pcm_end - battery_empty_pcm_start) / sizeof(int16_t);
+    /* main has no watchdog subscription; the voice task does. */
+    const bool watched = esp_task_wdt_status(NULL) == ESP_OK;
+    while (samples > 0) {
+        const size_t n = samples < CLIP_CHUNK_SAMPLES ? samples : CLIP_CHUNK_SAMPLES;
+        if (audio_speaker_write(pcm, n, IO_TIMEOUT_MS) != ESP_OK) {
+            break;
+        }
+        if (watched) {
+            esp_task_wdt_reset();
+        }
+        pcm += n;
+        samples -= n;
+    }
+    vTaskDelay(pdMS_TO_TICKS(audio_speaker_drain_ms()));
+    audio_speaker_idle();
+}
 
 vad_config_t app_vad_config(void)
 {

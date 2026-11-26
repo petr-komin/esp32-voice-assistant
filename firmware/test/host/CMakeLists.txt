@@ -41,6 +41,10 @@ host_test(test_vad
     SOURCES test_vad.c ${COMPONENTS}/vad/vad.c
     INCLUDES ${COMPONENTS}/vad/include)
 
+host_test(test_battery
+    SOURCES test_battery.c ${COMPONENTS}/battery/battery_level.c
+    INCLUDES ${COMPONENTS}/battery/include)
+
 # cJSON is fetched by the ESP-IDF component manager during `idf.py build`.
 set(CJSON_DIR ${CMAKE_CURRENT_LIST_DIR}/../../managed_components/espressif__cjson/cJSON)
 if(NOT EXISTS ${CJSON_DIR}/cJSON.c)

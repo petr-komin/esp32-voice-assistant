@@ -33,6 +33,15 @@ menu "Voice terminal"
             int "Amplifier DIN"
             range 0 33
             default 25
+        config VT_SPEAKER_SD_GPIO
+            int "Amplifier SD_MODE (shutdown), -1 if not wired"
+            range -1 33
+            default 13
+            help
+                Low shuts the MAX98357A down. The firmware keeps it off except
+                while playing and holds it low in deep sleep, so this should be
+                an RTC GPIO (0, 2, 4, 12-15, 25-27, 32, 33). Driven high, the
+                amplifier plays the left channel, which carries the mono audio.
 
         config VT_MIC_BCLK_GPIO
             int "Microphone SCK"
@@ -64,6 +73,78 @@ menu "Voice terminal"
             help
                 GPIO 2 is a strapping pin; an LED to GND keeps it low, which is
                 what download mode requires.
+
+        config VT_WAKE_GPIO
+            int "Vibration switch (wake-up from deep sleep)"
+            range 0 39
+            default 4
+            help
+                Switch between this pin and GND. Must be an RTC GPIO
+                (0, 2, 4, 12-15, 25-27, 32-39). GPIO 34-39 have no internal
+                pull-up and need an external one (about 1 MOhm to 3V3).
+
+        config VT_BATTERY_GPIO
+            int "Battery voltage divider, -1 if not wired"
+            range -1 39
+            default 34
+            help
+                Must be an ADC1 pin (32-39); ADC2 does not work while Wi-Fi runs.
+    endmenu
+
+    menu "Battery"
+        depends on VT_BATTERY_GPIO >= 0
+        choice VT_BATTERY_CHEMISTRY
+            prompt "Cell chemistry"
+            default VT_BATTERY_LIFEPO4
+            config VT_BATTERY_LIFEPO4
+                bool "LiFePO4 (3.2 V nominal)"
+            config VT_BATTERY_LIPO
+                bool "Li-ion / LiPo (3.7 V nominal)"
+        endchoice
+        config VT_BATTERY_DIVIDER_X100
+            int "Divider ratio (R1 + R2) / R2, x100"
+            range 100 1000
+            default 200
+            help
+                200 for two equal resistors (1 MOhm + 1 MOhm). Tune this to
+                calibrate: measure the cell with a multimeter and scale the
+                value by measured / reported voltage.
+        config VT_BATTERY_CUTOFF_MV
+            int "Go to deep sleep below this voltage (mV, 0 = never)"
+            range 0 4000
+            default 2900 if VT_BATTERY_LIFEPO4
+            default 3300
+            help
+                Protects the cell from deep discharge and avoids brown-out
+                resets when Wi-Fi transmits. Without a battery (USB power) the
+                check is skipped.
+        config VT_BATTERY_CHECK_S
+            int "Check the battery every (s)"
+            range 10 3600
+            default 60
+    endmenu
+
+    menu "Power"
+        config VT_SLEEP_AFTER_S
+            int "Deep sleep after this many seconds without activity (0 = never)"
+            range 0 3600
+            default 60
+            help
+                Activity is speech, a reply from the server or shaking the
+                device. Without Wi-Fi or a server connection the timer runs too,
+                so a device out of range does not drain its battery.
+    endmenu
+
+    menu "Speaker"
+        config VT_SPEAKER_VOLUME_PCT
+            int "Playback volume (% of full scale)"
+            range 1 100
+            default 30
+            help
+                Software volume applied before the amplifier. Text-to-speech
+                audio is normalised close to full scale; with the MAX98357A at
+                its default 9 dB gain that is too loud for a small speaker and
+                clips when the supply sags.
     endmenu
 
     menu "Microphone"

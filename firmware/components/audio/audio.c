@@ -1,5 +1,6 @@
 #include "audio.h"
 
+#include "driver/gpio.h"
 #include "driver/i2s_std.h"
 #include "dsp.h"
 #include "esp_check.h"
@@ -18,6 +19,9 @@ static const char *TAG = "audio";
 static i2s_chan_handle_t s_mic;
 static i2s_chan_handle_t s_speaker;
 static unsigned s_gain_shift;
+static unsigned s_volume_pct = 100;
+static int s_amp_sd = -1;
+static bool s_amp_on;
 static dsp_dc_blocker_t s_dc;
 static int32_t s_raw[MIC_CHUNK_SAMPLES];
 
@@ -102,6 +106,23 @@ esp_err_t audio_speaker_init(const audio_speaker_config_t *cfg)
 {
     ESP_RETURN_ON_FALSE(s_speaker == NULL, ESP_ERR_INVALID_STATE, TAG,
                         "speaker already initialised");
+    ESP_RETURN_ON_FALSE(cfg->volume_pct >= 1 && cfg->volume_pct <= 100, ESP_ERR_INVALID_ARG, TAG,
+                        "volume out of range");
+    s_volume_pct = cfg->volume_pct;
+
+    if (cfg->sd_gpio >= 0) {
+        /* After deep sleep the pin is still held low; release it. Driven high,
+         * SD_MODE selects the left channel, which carries the same mono data. */
+        gpio_hold_dis(cfg->sd_gpio);
+        const gpio_config_t io = {
+            .pin_bit_mask = 1ULL << cfg->sd_gpio,
+            .mode = GPIO_MODE_OUTPUT,
+        };
+        ESP_RETURN_ON_ERROR(gpio_set_level(cfg->sd_gpio, 0), TAG, "amp SD level");
+        ESP_RETURN_ON_ERROR(gpio_config(&io), TAG, "amp SD pin");
+        s_amp_sd = cfg->sd_gpio;
+        s_amp_on = false;
+    }
 
     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     chan_cfg.dma_desc_num = DMA_DESC_NUM;
@@ -136,7 +157,8 @@ esp_err_t audio_speaker_init(const audio_speaker_config_t *cfg)
         return err;
     }
 
-    ESP_LOGI(TAG, "speaker: BCLK %d, LRC %d, DIN %d", cfg->bclk_gpio, cfg->ws_gpio, cfg->data_gpio);
+    ESP_LOGI(TAG, "speaker: BCLK %d, LRC %d, DIN %d, SD %d, volume %u %%", cfg->bclk_gpio,
+             cfg->ws_gpio, cfg->data_gpio, cfg->sd_gpio, s_volume_pct);
     return ESP_OK;
 }
 
@@ -144,16 +166,58 @@ esp_err_t audio_speaker_write(const int16_t *pcm, size_t samples, uint32_t timeo
 {
     ESP_RETURN_ON_FALSE(s_speaker != NULL, ESP_ERR_INVALID_STATE, TAG, "speaker not initialised");
 
-    size_t written = 0;
-    esp_err_t err =
-        i2s_channel_write(s_speaker, pcm, samples * sizeof(int16_t), &written, timeout_ms);
-    if (err == ESP_OK && written != samples * sizeof(int16_t)) {
-        err = ESP_ERR_TIMEOUT;
+    if (s_amp_sd >= 0 && !s_amp_on) {
+        /* The MAX98357A starts within about 1 ms, well inside the DMA queue. */
+        gpio_set_level(s_amp_sd, 1);
+        s_amp_on = true;
     }
-    return err;
+
+    /* Scale a copy in chunks; the caller's buffer is const and may be large. */
+    static int16_t scaled[256];
+    while (samples > 0) {
+        const size_t n = samples < 256 ? samples : 256;
+        dsp_scale(pcm, scaled, n, s_volume_pct);
+        size_t written = 0;
+        esp_err_t err =
+            i2s_channel_write(s_speaker, scaled, n * sizeof(int16_t), &written, timeout_ms);
+        if (err == ESP_OK && written != n * sizeof(int16_t)) {
+            err = ESP_ERR_TIMEOUT;
+        }
+        if (err != ESP_OK) {
+            return err;
+        }
+        pcm += n;
+        samples -= n;
+    }
+    return ESP_OK;
 }
 
 uint32_t audio_speaker_drain_ms(void)
 {
     return (uint32_t)(DMA_DESC_NUM * DMA_FRAME_SAMPLES * 1000 / AUDIO_SAMPLE_RATE_HZ);
+}
+
+void audio_speaker_idle(void)
+{
+    if (s_amp_sd >= 0 && s_amp_on) {
+        gpio_set_level(s_amp_sd, 0);
+        s_amp_on = false;
+    }
+}
+
+void audio_sleep(void)
+{
+    if (s_amp_sd >= 0) {
+        audio_speaker_idle();
+        /* Digital pins float in deep sleep and a pull-up on the breakout would
+         * switch the amplifier on; hold the pin low until the next boot. */
+        gpio_hold_en(s_amp_sd);
+        gpio_deep_sleep_hold_en();
+    }
+    if (s_speaker != NULL) {
+        i2s_channel_disable(s_speaker);
+    }
+    if (s_mic != NULL) {
+        i2s_channel_disable(s_mic);
+    }
 }
