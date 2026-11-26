@@ -15,7 +15,7 @@ a otestovaný celek.
 |---|---|
 | 1. Oživení hardwaru, detekce řeči, místní echo | **hotovo** (ESP-IDF) |
 | 2. Echo přes server po WebSocketu | **hotovo** |
-| 3. TLS (`wss://`) s ověřením certifikátu, nginx | plán |
+| 3. TLS (`wss://`) s ověřením certifikátu, nginx | **hotovo** (produkce na s10) |
 | 4. Přepis řeči, LLM s nástroji, syntéza řeči | **funguje** na krabičce po místní síti |
 | 5. Deep sleep, probuzení zatřesením, baterie | **rozpracováno** (spánek a probuzení hotové) |
 | 6. Podepsané OTA aktualizace, secure boot, šifrování flash | plán |
@@ -105,7 +105,10 @@ krátce „nerozuměla jsem“ bez volání modelu. Každá krabička má vlastn
 konverzaci (20 zpráv, po 5 minutách ticha se zapomene). Bez klíče server
 nahrávku jen vrací (echo).
 
-Pro vývoj se skutečnou deskou v místní síti:
+Pro vývoj se skutečnou deskou v místní síti. Vývojový server používá
+nešifrované `ws://`, které firmware ve výchozím nastavení odmítá: zapni
+v menuconfig *Voice terminal* → *Allow unencrypted ws://* a krabičku zřiď
+s `SERVER_URI=ws://…` z `scripts/dev-server.sh`.
 
 ```sh
 scripts/dev-server.sh           # celý asistent, čitelný log

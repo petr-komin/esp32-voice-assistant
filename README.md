@@ -16,7 +16,7 @@ The project is built step by step; each step is a working, tested system.
 |---|---|
 | 1. Hardware bring-up, voice activity detection, local echo | **done** (ESP-IDF) |
 | 2. Echo through the server over WebSocket | **done** |
-| 3. TLS (`wss://`) with certificate verification, nginx | planned |
+| 3. TLS (`wss://`) with certificate verification, nginx | **done** (production on s10) |
 | 4. Speech-to-text, LLM with tools, text-to-speech | **works** on the device over the LAN |
 | 5. Deep sleep, wake on shake, battery | **in progress** (sleep and wake-up done) |
 | 6. Signed OTA updates, secure boot, flash encryption | planned |
@@ -144,7 +144,10 @@ PCM frames. Errors in each stage reach the device as `stt_failed`,
 "I did not understand" without a model call. Each device keeps its own
 conversation (20 messages, forgotten after 5 minutes of silence).
 
-For development against a real board on the LAN:
+For development against a real board on the LAN. The development server
+speaks plain `ws://`, which the firmware refuses by default: enable
+menuconfig *Voice terminal* → *Allow unencrypted ws://* and provision the
+device with the `ws://` URI that `scripts/dev-server.sh` prints.
 
 ```sh
 scripts/dev-server.sh           # full assistant, readable log

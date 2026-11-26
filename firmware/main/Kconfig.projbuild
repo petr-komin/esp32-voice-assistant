@@ -14,11 +14,11 @@ menu "Voice terminal"
     config VT_ALLOW_PLAIN_WS
         bool "Allow unencrypted ws:// server URIs (development only)"
         depends on VT_APP_VOICE_CLIENT
-        default y
+        default n
         help
             With this disabled the firmware refuses any server URI that is not
             wss://, so audio and the device token never travel in clear text.
-            Disable for production builds.
+            Enable only to test against scripts/dev-server.sh on the LAN.
 
     menu "Pin assignment"
         config VT_SPEAKER_BCLK_GPIO
