@@ -8,7 +8,7 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /voice-chat ./cmd/voice-chat
 
-FROM alpine:3.22
+FROM alpine:3.24
 RUN apk add --no-cache ca-certificates curl jq tzdata pulseaudio-utils
 COPY --from=build /voice-chat /usr/local/bin/voice-chat
 USER 65534:65534
