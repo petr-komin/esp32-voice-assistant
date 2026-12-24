@@ -47,6 +47,32 @@ typedef struct {
  */
 bool proto_parse(const char *json, size_t len, proto_msg_t *out);
 
+/** Longest control message the device accepts. */
+#define PROTO_RX_MAX 256
+
+/**
+ * Collects a control message that arrives in pieces. A WebSocket frame is
+ * delivered in parts whenever it crosses a TLS record boundary, however short
+ * it is: behind a proxy even a 60-byte message can come in two reads.
+ */
+typedef struct {
+    char buf[PROTO_RX_MAX];
+    size_t len;
+} proto_rx_t;
+
+typedef enum {
+    PROTO_RX_PARTIAL,  /**< more of the message is to come */
+    PROTO_RX_COMPLETE, /**< rx->buf holds the whole message, rx->len bytes */
+    PROTO_RX_INVALID,  /**< too long, or a piece is missing; message dropped */
+} proto_rx_result_t;
+
+/**
+ * Add the piece that starts at @p offset of a message @p total bytes long.
+ * Offset 0 starts a new message and discards an unfinished one.
+ */
+proto_rx_result_t proto_rx_feed(proto_rx_t *rx, const char *data, size_t len, size_t offset,
+                                size_t total);
+
 /*
  * Builders write a NUL-terminated JSON object into buf and return its length,
  * or -1 if it does not fit or an argument is invalid. String values are

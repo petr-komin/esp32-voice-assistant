@@ -122,6 +122,38 @@ static void test_parses_ready(void)
     TEST_ASSERT_EQUAL(PROTO_MSG_READY, msg.type);
 }
 
+/* Every split of a message must give the same result as one piece. */
+static void test_reassembles_split_message(void)
+{
+    const char *text = "{\"type\":\"done\",\"action\":{\"bytes\":204480,\"name\":\"answer\"}}";
+    const size_t total = strlen(text);
+    static proto_rx_t rx;
+    for (size_t cut = 1; cut < total; cut++) {
+        proto_msg_t msg;
+        TEST_ASSERT_EQUAL(PROTO_RX_PARTIAL, proto_rx_feed(&rx, text, cut, 0, total));
+        TEST_ASSERT_EQUAL(PROTO_RX_PARTIAL, proto_rx_feed(&rx, NULL, 0, cut, total));
+        TEST_ASSERT_EQUAL(PROTO_RX_COMPLETE,
+                          proto_rx_feed(&rx, text + cut, total - cut, cut, total));
+        TEST_ASSERT_TRUE(proto_parse(rx.buf, rx.len, &msg));
+        TEST_ASSERT_EQUAL(PROTO_MSG_DONE, msg.type);
+        TEST_ASSERT_EQUAL_STRING("answer", msg.action);
+    }
+}
+
+static void test_reassembly_drops_bad_pieces(void)
+{
+    static proto_rx_t rx;
+    static const char big[PROTO_RX_MAX + 1];
+    TEST_ASSERT_EQUAL(PROTO_RX_COMPLETE, proto_rx_feed(&rx, big, PROTO_RX_MAX, 0, PROTO_RX_MAX));
+    TEST_ASSERT_EQUAL(PROTO_RX_INVALID, proto_rx_feed(&rx, big, sizeof(big), 0, sizeof(big)));
+    /* A tail without its beginning, and more data than announced. */
+    TEST_ASSERT_EQUAL(PROTO_RX_INVALID, proto_rx_feed(&rx, "}", 1, 5, 6));
+    TEST_ASSERT_EQUAL(PROTO_RX_INVALID, proto_rx_feed(&rx, "abc", 3, 0, 2));
+    /* An unfinished message does not spoil the next one. */
+    TEST_ASSERT_EQUAL(PROTO_RX_PARTIAL, proto_rx_feed(&rx, "ab", 2, 0, 4));
+    TEST_ASSERT_EQUAL(PROTO_RX_COMPLETE, proto_rx_feed(&rx, "{}", 2, 0, 2));
+}
+
 static void test_builds_start_and_end(void)
 {
     char buf[64];
@@ -162,6 +194,8 @@ int main(void)
     RUN_TEST(test_hello_carries_battery_voltage);
     RUN_TEST(test_parses_ready);
     RUN_TEST(test_parses_done_action);
+    RUN_TEST(test_reassembles_split_message);
+    RUN_TEST(test_reassembly_drops_bad_pieces);
     RUN_TEST(test_builds_start_and_end);
     RUN_TEST(test_builder_reports_small_buffer);
     RUN_TEST(test_builder_rejects_invalid_arguments);

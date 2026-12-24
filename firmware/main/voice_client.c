@@ -33,6 +33,7 @@ static const char *TAG = "voice";
 #define AUDIO_START_TIMEOUT_MS 15000
 #define MAX_UTTERANCE_MS       30000
 #define MAX_REPLY_MS           60000
+#define REPLY_STALL_MS         5000 /* nothing arrives or plays: the rest is not coming */
 #define ERROR_SHOW_MS          2000
 #define WIFI_WAIT_MS           1000
 #define OFFLINE_ALARM_MS       30000 /* connecting longer than this shows red */
@@ -47,7 +48,7 @@ static const char *TAG = "voice";
 
 #define WS_BUFFER_BYTES       4096 /* holds a whole 3200-byte audio frame */
 #define WS_SEND_TIMEOUT_MS    1000
-#define WS_RECONNECT_MS       3000
+#define WS_RECONNECT_MS       1000
 #define PLAYBACK_BUFFER_BYTES (32 * 1024) /* 1 s; the server is throttled by TCP */
 /* Jitter buffer: after running dry, wait for this much audio before playing
  * again, so Wi-Fi retransmissions cause one short pause instead of stuttering. */
@@ -89,6 +90,8 @@ static RingbufHandle_t s_playback;
 static atomic_uint s_bytes_received;
 static atomic_uint s_bytes_played;
 
+static proto_rx_t s_rx; /* owned by the ws task */
+
 /* Owned by the app task. */
 static state_t s_state = ST_OFFLINE;
 static TickType_t s_state_since;
@@ -102,6 +105,8 @@ static bool s_battery_empty;  /* say so before sleeping */
 static bool s_awaiting_ready; /* hello sent; listen once the server says ready */
 static TickType_t s_hello_at;
 static size_t s_bytes_sent;
+static unsigned s_progress; /* received + played bytes when they last changed */
+static TickType_t s_progress_at;
 static vad_t s_vad;
 static vad_preroll_t s_preroll;
 static int16_t s_preroll_storage[(PREROLL_BLOCKS > 0 ? PREROLL_BLOCKS : 1) * BLOCK_SAMPLES];
@@ -166,6 +171,17 @@ static void update_error_display(void)
         s_error_shown = false;
         show_state();
     }
+}
+
+/* Has the reply made no progress, neither received nor played, for a while? */
+static bool reply_stalled(void)
+{
+    const unsigned progress = atomic_load(&s_bytes_received) + atomic_load(&s_bytes_played);
+    if (progress != s_progress) {
+        s_progress = progress;
+        s_progress_at = xTaskGetTickCount();
+    }
+    return pdTICKS_TO_MS(xTaskGetTickCount() - s_progress_at) > REPLY_STALL_MS;
 }
 
 /* Drop the connection; esp_websocket_client reconnects on its own. */
@@ -358,6 +374,7 @@ static void handle_message(const proto_msg_t *msg)
         }
         ESP_LOGI(TAG, "reply after %lu ms", (unsigned long)ms_in_state());
         s_reply_complete = false;
+        s_progress_at = xTaskGetTickCount();
         set_state(ST_PLAYING);
         break;
     case PROTO_MSG_DONE:
@@ -451,9 +468,13 @@ static void on_ws_event(void *arg, esp_event_base_t base, int32_t id, void *data
                 ESP_LOGW(TAG, "playback buffer overrun, %d bytes dropped", ev->data_len);
             }
         } else if (ev->op_code == WS_OP_TEXT) {
-            if (ev->payload_offset != 0 || ev->data_len != ev->payload_len) {
-                ESP_LOGW(TAG, "fragmented control message ignored");
-            } else if (proto_parse(ev->data_ptr, (size_t)ev->data_len, &out.msg)) {
+            const proto_rx_result_t rx =
+                proto_rx_feed(&s_rx, ev->data_ptr, (size_t)ev->data_len, (size_t)ev->payload_offset,
+                              (size_t)ev->payload_len);
+            if (rx == PROTO_RX_PARTIAL) {
+                break; /* the rest follows in the next event */
+            }
+            if (rx == PROTO_RX_COMPLETE && proto_parse(s_rx.buf, s_rx.len, &out.msg)) {
                 out.kind = EV_MESSAGE;
                 xQueueSend(s_events, &out, portMAX_DELAY);
             } else {
@@ -621,6 +642,9 @@ static void app_task(void *arg)
                 atomic_load(&s_bytes_played) == atomic_load(&s_bytes_received)) {
                 ESP_LOGI(TAG, "reply played (%u bytes)", atomic_load(&s_bytes_played));
                 go_idle();
+            } else if (reply_stalled()) {
+                show_error("reply stalled");
+                restart_connection();
             } else if (ms_in_state() > MAX_REPLY_MS) {
                 show_error("reply too long");
                 restart_connection();

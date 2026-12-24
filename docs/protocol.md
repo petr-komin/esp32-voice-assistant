@@ -40,6 +40,10 @@ device                                   server
 
 After an `error` the server closes the connection (WebSocket status 1008).
 
+A receiver must not assume that one read returns one frame. The proxy cuts the
+stream into TLS records without regard to frame boundaries, so even a short
+control message may arrive in pieces and has to be reassembled.
+
 ## Battery
 
 The device estimates the charge from the voltage (it knows its cell
@@ -72,6 +76,7 @@ end-to-end liveness signal before the user has finished speaking.
 | server: utterance length | 30 s | `error too_long` |
 | device: `start` → `ack` | 3 s | "no connection" message, red LED |
 | device: `end` → `audio_start` | 15 s | "error" message, red LED |
+| device: reply neither arriving nor playing | 5 s | red LED, reconnect |
 | server: `sleep` → goodbye ready | 8 s | `error llm_failed` / `tts_failed` |
 | device: `hello` → `ready` | 15 s | reconnect |
 | device: `sleep` → `audio_start` or `done` | 10 s | sleep without a goodbye |

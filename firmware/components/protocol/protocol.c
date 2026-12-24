@@ -67,6 +67,23 @@ bool proto_parse(const char *json, size_t len, proto_msg_t *out)
     return ok;
 }
 
+proto_rx_result_t proto_rx_feed(proto_rx_t *rx, const char *data, size_t len, size_t offset,
+                                size_t total)
+{
+    if (offset == 0) {
+        rx->len = 0;
+    }
+    if (total > sizeof(rx->buf) || offset != rx->len || len > total - offset) {
+        rx->len = 0;
+        return PROTO_RX_INVALID;
+    }
+    if (len > 0) {
+        memcpy(&rx->buf[offset], data, len);
+        rx->len += len;
+    }
+    return rx->len == total ? PROTO_RX_COMPLETE : PROTO_RX_PARTIAL;
+}
+
 /* Serialise and free obj; copy into buf if it fits. */
 static int finish(cJSON *obj, char *buf, size_t size)
 {
