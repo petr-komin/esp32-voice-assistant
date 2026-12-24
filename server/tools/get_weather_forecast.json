@@ -1,13 +1,36 @@
 {
   "name": "get_weather_forecast",
-  "description": "Aktuální počasí a předpověď v místě chatky (teploty, srážky, vítr, kód počasí WMO) na příští dny.",
+  "description": "Počasí v místě chatky: právě teď, hodinová předpověď na jeden konkrétní den, nebo přehled po dnech. Předpověď nejvýš na šestnáct dní včetně dneška. Volej jen tehdy, když víš, na kdy ji uživatel chce. Když to neřekl a neplyne to z rozhovoru („jaká je předpověď?“, „jaké bude počasí?“), nic nevolej a krátce se zeptej, na kdy ji chce (třeba dnes, zítra, nebo některý den). „Jak je venku?“ a podobné dotazy na přítomnost jsou when = now. Z hodinové předpovědi nečti jednotlivé hodiny, řekni průběh dne (ráno, odpoledne, večer) a kdy se počasí mění; konkrétní hodinu jen na dotaz. Údaj u hodiny platí od té hodiny do následující. Řekni, pro který den předpověď je, podle vráceného pole den.",
   "parameters": {
     "type": "object",
     "properties": {
-      "days": {"type": "integer", "minimum": 1, "maximum": 7, "description": "Počet dní předpovědi včetně dneška (výchozí 3)."}
-    }
+      "when": {
+        "type": "string",
+        "maxLength": 10,
+        "description": "now = právě teď; today = dnes po hodinách (jen zbytek dne); tomorrow = zítra po hodinách; monday až sunday = nejbližší takový den po dnešku, po hodinách; datum YYYY-MM-DD = ten den po hodinách; přehled po dnech bez hodin: weekend = nejbližší víkend, this_week = do neděle, next_week = příští týden od pondělí do neděle, overview = nejbližší dny od dneška"
+      },
+      "from_hour": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 23,
+        "description": "jen u jednoho dne: první hodina, když uživatele zajímá část dne (večer = 18)"
+      },
+      "to_hour": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 24,
+        "description": "jen u jednoho dne: konec úseku, tato hodina se už nepočítá (do půlnoci = 24)"
+      },
+      "days": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 16,
+        "description": "jen u overview: počet dní včetně dneška (výchozí 7)"
+      }
+    },
+    "required": ["when"]
   },
   "command": ["get_weather_forecast.sh"],
   "timeout_seconds": 10,
-  "env": ["WEATHER_LAT", "WEATHER_LON"]
+  "env": ["WEATHER_LAT", "WEATHER_LON", "WEATHER_URL"]
 }
