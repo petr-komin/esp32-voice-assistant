@@ -1,6 +1,6 @@
 {
   "name": "get_weather_forecast",
-  "description": "Počasí v místě chatky: právě teď, hodinová předpověď na jeden konkrétní den, nebo přehled po dnech. Předpověď nejvýš na šestnáct dní včetně dneška. Volej jen tehdy, když víš, na kdy ji uživatel chce. Když to neřekl a neplyne to z rozhovoru („jaká je předpověď?“, „jaké bude počasí?“), nic nevolej a krátce se zeptej, na kdy ji chce (třeba dnes, zítra, nebo některý den). „Jak je venku?“ a podobné dotazy na přítomnost jsou when = now. Z hodinové předpovědi nečti jednotlivé hodiny, řekni průběh dne (ráno, odpoledne, večer) a kdy se počasí mění; konkrétní hodinu jen na dotaz. Údaj u hodiny platí od té hodiny do následující. Řekni, pro který den předpověď je, podle vráceného pole den.",
+  "description": "Počasí v místě chatky: právě teď, hodinová předpověď na jeden konkrétní den, nebo přehled po dnech. Předpověď nejvýš na šestnáct dní včetně dneška. Volej jen tehdy, když víš, na kdy ji uživatel chce. Když to neřekl a neplyne to z rozhovoru („jaká je předpověď?“, „jaké bude počasí?“), nic nevolej a krátce se zeptej, na kdy ji chce (třeba dnes, zítra, nebo některý den). Dotazy na současné počasí (prší, sněží, fouká, jak je venku) jsou when = now; aktuální teplotu venku ber přednostně z get_sensors. Z hodinové předpovědi nečti jednotlivé hodiny, řekni průběh dne (ráno, odpoledne, večer) a kdy se počasí mění; konkrétní hodinu jen na dotaz. Údaj u hodiny platí od té hodiny do následující. Řekni, pro který den předpověď je, podle vráceného pole den.",
   "parameters": {
     "type": "object",
     "properties": {
