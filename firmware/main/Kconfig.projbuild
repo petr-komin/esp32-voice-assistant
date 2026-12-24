@@ -177,7 +177,7 @@ menu "Voice terminal"
         config VT_VAD_HANG_MS
             int "Silence that ends speech (ms)"
             range 200 3000
-            default 800
+            default 1200
         config VT_VAD_PREROLL_MS
             int "Audio kept from before speech starts (ms)"
             range 0 1000

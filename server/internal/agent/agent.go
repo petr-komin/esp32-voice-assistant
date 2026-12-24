@@ -144,7 +144,8 @@ func (a *Agent) system(tools []llm.Tool, status string) llm.Message {
 	}
 	// The model cannot tell a missing tool from one it has not thought of; name
 	// what is available so that it says "that is not possible yet" instead of
-	// promising an action it cannot take.
+	// promising an action it cannot take. Only actions need a tool: without
+	// saying so, the model also refused general questions and small talk.
 	names := make([]string, 0, len(tools))
 	for _, tl := range tools {
 		names = append(names, tl.Function.Name)
@@ -152,7 +153,7 @@ func (a *Agent) system(tools []llm.Tool, status string) llm.Message {
 	if len(names) == 0 {
 		names = append(names, "žádné")
 	}
-	prompt += "Nástroje, které teď máš: " + strings.Join(names, ", ") + ". Co jimi udělat nejde, neslibuj.\n"
+	prompt += "Nástroje, které teď máš: " + strings.Join(names, ", ") + ". Činnosti, na které nemáš nástroj, neslibuj. Na otázky a povídání žádný nástroj nepotřebuješ.\n"
 	return llm.Message{Role: "system", Content: prompt}
 }
 
