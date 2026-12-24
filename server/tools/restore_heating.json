@@ -1,0 +1,42 @@
+{
+  "name": "restore_heating",
+  "description": "Vrátí souvislý úsek hodin dneška nebo zítřka na výchozí rozvrh termostatu v chatce; úpravy v ostatních hodinách zůstanou. Úsek je od from_hour:00 do to_hour:00, to_hour se už nepočítá (konec o půlnoci = to_hour 24). Použij, když uživatel chce část dne vrátit na normál, nebo když opravuje či zkracuje dřív nastavený úsek: hodiny, které podle opravy už nemají platit, vrať tímto nástrojem a nový úsek nastav přes set_heating. Celý den najednou vrací reset_heating. Hodiny, které dnes už uplynuly, nástroj vynechá. Potvrď podle vráceného stavu, co teď opravdu platí.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "day": {
+        "type": "string",
+        "enum": [
+          "today",
+          "tomorrow"
+        ],
+        "description": "today = dnes, tomorrow = zítra"
+      },
+      "from_hour": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 23,
+        "description": "první hodina (0–23)"
+      },
+      "to_hour": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 24,
+        "description": "konec úseku, tato hodina se už nevrací (1–24)"
+      }
+    },
+    "required": [
+      "day",
+      "from_hour",
+      "to_hour"
+    ]
+  },
+  "command": [
+    "restore_heating.sh"
+  ],
+  "timeout_seconds": 10,
+  "requires_env": [
+    "HEATING_URL",
+    "HEATING_API_KEY"
+  ]
+}
